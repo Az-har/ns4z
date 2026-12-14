@@ -507,4 +507,70 @@ class TftNavigationMapEngineTest {
         )
         assertTrue(f3.bearingDeg in 85f..120f)
     }
+
+    @Test
+    fun parseSharedMapInput_preservesTrailingParenLabelOnCoords() {
+        val parsed = TftMapMathAndParser.parseSharedMapInput("12.971600,77.594600 (Home)")
+        assertNotNull(parsed)
+        assertEquals("Home", parsed?.label)
+        assertEquals(12.9716, parsed?.lat ?: 0.0, 1e-4)
+        assertEquals(77.5946, parsed?.lng ?: 0.0, 1e-4)
+    }
+
+    @Test
+    fun parsePhotonAndNominatimSearchResults_ranksComputesDistanceAndDeduplicates() {
+        val photonJson = """
+            {
+              "features": [
+                {
+                  "geometry": { "coordinates": [77.6408, 12.9784] },
+                  "properties": { "name": "Indiranagar", "street": "100 Feet Road", "city": "Bengaluru", "state": "Karnataka" }
+                },
+                {
+                  "geometry": { "coordinates": [77.6409, 12.97845] },
+                  "properties": { "name": "Indiranagar", "street": "100 Feet Road", "city": "Bengaluru" }
+                },
+                {
+                  "geometry": { "coordinates": [0.0, 0.0] },
+                  "properties": { "name": "Null Island" }
+                },
+                {
+                  "geometry": { "coordinates": [77.5946, 12.9716] },
+                  "properties": { "street": "MG Road", "city": "Bengaluru" }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val photon = TftMapMathAndParser.parsePhotonSearchResults(photonJson, originLat = 12.9716, originLng = 77.5946)
+        assertEquals(2, photon.size)
+        assertEquals("Indiranagar", photon[0].title)
+        assertTrue(photon[0].subtitle.contains("100 Feet Road"))
+        assertTrue((photon[0].distanceMeters ?: 0.0) > 4000.0)
+        assertEquals("MG Road", photon[1].title)
+        assertTrue((photon[1].distanceMeters ?: 999.0) < 50.0)
+
+        val nominatimJson = """
+            [
+              {
+                "lat": "12.9352",
+                "lon": "77.6245",
+                "name": "Koramangala",
+                "display_name": "Koramangala, Bengaluru, Karnataka, India"
+              },
+              {
+                "lat": "12.9352",
+                "lon": "77.6245",
+                "name": "Koramangala",
+                "display_name": "Koramangala, Bengaluru, India"
+              }
+            ]
+        """.trimIndent()
+
+        val nominatim = TftMapMathAndParser.parseNominatimSearchResults(nominatimJson, originLat = 12.9716, originLng = 77.5946)
+        assertEquals(1, nominatim.size)
+        assertEquals("Koramangala", nominatim[0].title)
+        assertEquals("Bengaluru, Karnataka, India", nominatim[0].subtitle)
+        assertTrue((nominatim[0].distanceMeters ?: 0.0) > 4000.0)
+    }
 }

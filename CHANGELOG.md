@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.29] - 2026-12-14
+
+### Improved & Added
+- **Live Interactive Open Map Search & Seamless Share → Open TFT Map (`TftNavigationMapEngine.kt`, `bottom_sheet_navigation_hub.xml`, `MainActivity.kt`)**:
+  - Added debounced live place search (`searchPlaces`) combining instantaneous saved (`Home`/`Work`/`Fav`) & recent trip matches with GPS-biased Photon + Nominatim autocomplete results, spatial deduplication, in-memory `LruCache`, and real distance badges (`m` / `km`).
+  - Added `startRouteToExactCoordinates` with last-known `LocationManager` origin fallback so picking a search suggestion, recent trip, saved quick target, or coordinate pin routes immediately without re-geocoding or stalling on cold GPS lock.
+  - Upgraded the Navigation Hub (`bottom_sheet_navigation_hub.xml`) with Voice Search (`RecognizerIntent`), a 1-tap **Copied Maps Pin Ready** clipboard detector banner, 1-tap category/nearby search pills (`Petrol Pump`, `Hospital`, `Service Center`), and a **`Pick in GMap → Share`** shortcut.
+  - Streamlined `Share → PulsarNav` (`ACTION_SEND` / `ACTION_VIEW`) to show clean resolved destination titles instead of raw URL strings and dismiss directly into active cockpit tracking (`650 ms`).
+
+---
+
 ## [1.3.28] - 2026-12-14
 
 ### UI Overhaul

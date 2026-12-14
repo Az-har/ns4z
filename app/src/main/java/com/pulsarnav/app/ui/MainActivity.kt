@@ -137,8 +137,23 @@ class MainActivity : AppCompatActivity() {
     private var activeServiceHistoryDialog: AlertDialog? = null
     private var roundaboutTestState = 0
     private var lastRenderedBikesSignature: String? = null
+    private var activeNavHubSpeechCallback: ((String) -> Unit)? = null
     @Volatile
     private var pendingCastDestinationQuery: String? = null
+
+    private val speechSearchLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                activeNavHubSpeechCallback?.invoke(spoken)
+            }
+        }
+    }
     private val documentPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -6566,8 +6581,16 @@ class MainActivity : AppCompatActivity() {
         dialog.setContentView(sheetView)
 
         val etInput = sheetView.findViewById<EditText>(R.id.etNavDestination)
+        val pbSearch = sheetView.findViewById<ProgressBar>(R.id.pbNavSearch)
         val ivClear = sheetView.findViewById<ImageView>(R.id.ivNavClearInput)
+        val ivVoiceSearch = sheetView.findViewById<ImageView>(R.id.ivNavVoiceSearch)
         val ivDismiss = sheetView.findViewById<ImageView>(R.id.ivDismissNavHub)
+        val cardClipboard = sheetView.findViewById<MaterialCardView>(R.id.cardClipboardSuggestion)
+        val tvClipboardLabel = sheetView.findViewById<TextView>(R.id.tvClipboardPinLabel)
+        val tvClipboardAction = sheetView.findViewById<TextView>(R.id.tvClipboardRouteAction)
+        val cardSearchResults = sheetView.findViewById<MaterialCardView>(R.id.cardSearchResults)
+        val layoutSearchResults = sheetView.findViewById<LinearLayout>(R.id.layoutSearchResults)
+        val layoutRecentSection = sheetView.findViewById<View>(R.id.layoutRecentSection)
         val cardPreview = sheetView.findViewById<MaterialCardView>(R.id.cardNavPreview)
         val pbResolving = sheetView.findViewById<ProgressBar>(R.id.pbNavResolving)
         val tvPreviewTitle = sheetView.findViewById<TextView>(R.id.tvNavPreviewTitle)
@@ -6598,6 +6621,17 @@ class MainActivity : AppCompatActivity() {
         }
         etInput.setTextColor(theme.textPrimaryColor)
         etInput.setHintTextColor(theme.textSecondaryColor)
+        ivVoiceSearch?.imageTintList = ColorStateList.valueOf(theme.accentColor)
+        cardClipboard?.apply {
+            setCardBackgroundColor(theme.subtleColor)
+            strokeColor = theme.borderColor
+        }
+        tvClipboardLabel?.setTextColor(theme.textPrimaryColor)
+        tvClipboardAction?.setTextColor(theme.accentColor)
+        cardSearchResults?.apply {
+            setCardBackgroundColor(theme.cardColor)
+            strokeColor = theme.cardBorderColor
+        }
         cardPreview.setCardBackgroundColor(theme.cardColor)
         cardPreview.strokeColor = theme.cardBorderColor
         btnStart.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
@@ -6612,16 +6646,334 @@ class MainActivity : AppCompatActivity() {
         btnStop.strokeColor = ColorStateList.valueOf(theme.borderColor)
         btnStop.setTextColor(theme.accentColor)
 
+        val savedQuickPlaces = buildList {
+            if (NavigationIntentLauncher.hasValidCoordinates(appSettings.homeLat, appSettings.homeLng)) {
+                val lbl = appSettings.homeAddress.trim().ifBlank { "Home" }
+                add(com.pulsarnav.app.wifi.PlaceSuggestion("Home", lbl, appSettings.homeLat, appSettings.homeLng, source = "saved"))
+            }
+            if (NavigationIntentLauncher.hasValidCoordinates(appSettings.workLat, appSettings.workLng)) {
+                val lbl = appSettings.workAddress.trim().ifBlank { "Work" }
+                add(com.pulsarnav.app.wifi.PlaceSuggestion("Work", lbl, appSettings.workLat, appSettings.workLng, source = "saved"))
+            }
+            if (NavigationIntentLauncher.hasValidCoordinates(appSettings.favPlaceLat, appSettings.favPlaceLng)) {
+                val lbl = appSettings.favPlaceAddress.trim().ifBlank { "Favorite" }
+                add(com.pulsarnav.app.wifi.PlaceSuggestion(lbl, "Saved favorite", appSettings.favPlaceLat, appSettings.favPlaceLng, source = "saved"))
+            }
+        }
+
+        var searchJob: kotlinx.coroutines.Job? = null
+        var selectedExactTarget: com.pulsarnav.app.wifi.PlaceSuggestion? = null
+        var suppressNextSearch = false
+
         ivDismiss.setOnClickListener { dialog.dismiss() }
+        dialog.setOnDismissListener {
+            searchJob?.cancel()
+            activeNavHubSpeechCallback = null
+        }
+
+        fun ensureTftMirrorReadyForRoute() {
+            val wifiMgr = TftWifiMirrorManager.getInstance(this@MainActivity)
+            appSettings.primaryNavMode = AppSettings.NAV_MODE_TFT_MAP
+            appSettings.tftMirrorMode = AppSettings.TFT_MODE_LIVE_MAP
+            refreshPrimaryModeButtons()
+            BikeBleForegroundService.startForLocationNavigation(this@MainActivity)
+            if (wifiMgr.mirrorState.value.status == TftMirrorStatus.IDLE) {
+                if (bleManager.isConnectedToTftCluster() && isWifiEnabled() && getMissingTftWifiPermissions().isEmpty()) {
+                    startTftHudMirror()
+                } else if (isAccountTabVisible.value || fullscreenTftDialog?.isShowing == true) {
+                    wifiMgr.startLocalDebugPreview()
+                }
+            }
+        }
+
+        fun onRouteResolvedUi(ok: Boolean, fallbackLabel: String, message: String, autoDismissSheet: Boolean) {
+            runOnUiThread {
+                pbResolving.visibility = View.GONE
+                btnStart.isEnabled = true
+                if (ok) {
+                    val state = mapEngine.uiState.value
+                    tvPreviewTitle.text = state.destinationLabel.ifBlank { fallbackLabel }
+                    tvPreviewStats.text = listOfNotNull(
+                        state.remainingDistanceText.ifBlank { null },
+                        state.remainingEtaText.ifBlank { null }
+                    ).joinToString(" • ").ifBlank { "Route ready" }
+                    btnStop.visibility = View.VISIBLE
+                    showFeedback(message)
+                    if (autoDismissSheet) {
+                        lifecycleScope.launch {
+                            kotlinx.coroutines.delay(650)
+                            if (dialog.isShowing) dialog.dismiss()
+                        }
+                    }
+                } else {
+                    tvPreviewStats.text = message
+                    showFeedback(message, isAlert = true)
+                }
+            }
+        }
+
+        fun performStartExactTarget(place: com.pulsarnav.app.wifi.PlaceSuggestion, autoDismissSheet: Boolean = true) {
+            selectedExactTarget = place
+            suppressNextSearch = true
+            etInput.setText(place.title)
+            etInput.setSelection(place.title.length)
+            cardSearchResults?.visibility = View.GONE
+            layoutRecentSection?.visibility = View.VISIBLE
+            cardPreview.visibility = View.VISIBLE
+            pbResolving.visibility = View.VISIBLE
+            tvPreviewTitle.text = place.title
+            tvPreviewStats.text = "Calculating Open TFT Map route..."
+            btnStart.isEnabled = false
+            btnStop.visibility = View.GONE
+
+            ensureTftMirrorReadyForRoute()
+            mapEngine.startRouteToExactCoordinates(place.lat, place.lng, place.title) { ok, message ->
+                onRouteResolvedUi(ok, place.title, message, autoDismissSheet)
+            }
+        }
+
+        fun performStartRoute(targetInput: String, autoDismissSheet: Boolean = autoStart) {
+            val q = targetInput.trim()
+            if (q.isBlank()) {
+                showFeedback("Please enter a destination or address", isAlert = true)
+                return
+            }
+            val exact = selectedExactTarget
+            if (exact != null && exact.title.equals(q, ignoreCase = true)) {
+                performStartExactTarget(exact, autoDismissSheet)
+                return
+            }
+            cardSearchResults?.visibility = View.GONE
+            layoutRecentSection?.visibility = View.VISIBLE
+            val parsedPreview = TftMapMathAndParser.parseSharedMapInput(q)
+            val displayLabel = parsedPreview?.label?.takeIf {
+                it.isNotBlank() && !it.startsWith("http", ignoreCase = true)
+            } ?: q.take(40)
+
+            cardPreview.visibility = View.VISIBLE
+            pbResolving.visibility = View.VISIBLE
+            tvPreviewTitle.text = displayLabel
+            tvPreviewStats.text = if (parsedPreview?.urlToResolve != null) {
+                "Extracting exact Google Maps pin..."
+            } else {
+                "Resolving coordinates over mobile data..."
+            }
+            btnStart.isEnabled = false
+            btnStop.visibility = View.GONE
+
+            ensureTftMirrorReadyForRoute()
+            mapEngine.startRouteFromInput(q) { ok, message ->
+                onRouteResolvedUi(ok, displayLabel, message, autoDismissSheet)
+            }
+        }
+
+        fun renderSuggestionRows(results: List<com.pulsarnav.app.wifi.PlaceSuggestion>) {
+            layoutSearchResults ?: return
+            layoutSearchResults.removeAllViews()
+            if (results.isEmpty()) {
+                cardSearchResults?.visibility = View.GONE
+                layoutRecentSection?.visibility = View.VISIBLE
+                return
+            }
+            cardSearchResults?.visibility = View.VISIBLE
+            layoutRecentSection?.visibility = View.GONE
+            results.take(5).forEachIndexed { index, item ->
+                val row = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    )
+                    minimumHeight = dpToPx(50)
+                    isClickable = true
+                    isFocusable = true
+                    setBackgroundResource(R.drawable.rounded_box)
+                    backgroundTintList = ColorStateList.valueOf(theme.surfaceColor)
+                    setPadding(dpToPx(12), dpToPx(9), dpToPx(12), dpToPx(9))
+                    setOnClickListener {
+                        provideHapticFeedback()
+                        performStartExactTarget(item, autoDismissSheet = true)
+                    }
+                }
+                val iconRes = when (item.source) {
+                    "saved" -> R.drawable.ic_home
+                    "recent" -> R.drawable.ic_trips
+                    else -> R.drawable.ic_navigation
+                }
+                val icon = ImageView(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(dpToPx(18), dpToPx(18))
+                    setImageResource(iconRes)
+                    imageTintList = ColorStateList.valueOf(theme.accentColor)
+                }
+                val textCol = LinearLayout(this@MainActivity).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = dpToPx(10)
+                        marginEnd = dpToPx(8)
+                    }
+                    orientation = LinearLayout.VERTICAL
+                }
+                val tvTitle = TextView(this@MainActivity).apply {
+                    text = item.title
+                    textSize = 13.5f
+                    setTypeface(null, android.graphics.Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(theme.textPrimaryColor)
+                }
+                val tvSub = TextView(this@MainActivity).apply {
+                    text = item.subtitle
+                    textSize = 11f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTextColor(theme.textSecondaryColor)
+                }
+                textCol.addView(tvTitle)
+                textCol.addView(tvSub)
+
+                row.addView(icon)
+                row.addView(textCol)
+
+                val distText = item.distanceMeters?.let { d ->
+                    TftMapMathAndParser.formatDistanceMeters(d.toInt())
+                }
+                if (!distText.isNullOrBlank()) {
+                    val tvDist = TextView(this@MainActivity).apply {
+                        text = distText
+                        textSize = 11f
+                        setTypeface(null, android.graphics.Typeface.BOLD)
+                        setTextColor(theme.accentColor)
+                        setPadding(dpToPx(8), dpToPx(3), dpToPx(8), dpToPx(3))
+                        setBackgroundResource(R.drawable.pill_badge)
+                        backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+                    }
+                    row.addView(tvDist)
+                }
+                layoutSearchResults.addView(row)
+                if (index < results.take(5).lastIndex) {
+                    layoutSearchResults.addView(View(this@MainActivity).apply {
+                        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(5))
+                    })
+                }
+            }
+        }
+
+        fun scheduleLivePlaceSearch(rawText: String) {
+            searchJob?.cancel()
+            val q = rawText.trim()
+            val looksLikeRawUrl = q.startsWith("http", ignoreCase = true) ||
+                q.startsWith("geo:", ignoreCase = true) ||
+                q.startsWith("google.navigation:", ignoreCase = true)
+            if (q.isEmpty() || looksLikeRawUrl) {
+                pbSearch?.visibility = View.GONE
+                cardSearchResults?.visibility = View.GONE
+                layoutRecentSection?.visibility = View.VISIBLE
+                return
+            }
+            searchJob = lifecycleScope.launch {
+                val recents = TftMapMathAndParser.parseRecentDests(appSettings.navV2RecentDestsJson)
+                if (q.length < 2) {
+                    val quick = mapEngine.searchPlaces(q, savedQuickPlaces, recents, limit = 5)
+                    pbSearch?.visibility = View.GONE
+                    renderSuggestionRows(quick)
+                    return@launch
+                }
+                pbSearch?.visibility = View.VISIBLE
+                kotlinx.coroutines.delay(280L)
+                val results = mapEngine.searchPlaces(q, savedQuickPlaces, recents, limit = 6)
+                pbSearch?.visibility = View.GONE
+                if (dialog.isShowing && etInput.text.toString().trim() == q) {
+                    renderSuggestionRows(results)
+                }
+            }
+        }
+
+        activeNavHubSpeechCallback = { spoken ->
+            if (dialog.isShowing) {
+                selectedExactTarget = null
+                suppressNextSearch = false
+                etInput.setText(spoken)
+                etInput.setSelection(spoken.length)
+            }
+        }
+
+        ivVoiceSearch?.setOnClickListener {
+            provideHapticFeedback()
+            try {
+                val speechIntent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                    putExtra(
+                        android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                        android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                    )
+                    putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say your destination...")
+                }
+                speechSearchLauncher.launch(speechIntent)
+            } catch (_: Exception) {
+                showFeedback("Voice search unavailable on this device", isAlert = true)
+            }
+        }
+
+        // Smart Clipboard Banner: detect copied Google Maps share links or lat,lng coordinates
+        if (initialInput.isNullOrBlank()) {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val clipText = try {
+                cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+            } catch (_: Exception) {
+                null
+            }
+            val parsedClip = if (!clipText.isNullOrBlank() && (
+                    clipText.contains("maps.app.goo.gl", ignoreCase = true) ||
+                        clipText.contains("google.com/maps", ignoreCase = true) ||
+                        clipText.startsWith("geo:", ignoreCase = true) ||
+                        Regex("""^\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+\s*$""").matches(clipText)
+                    )
+            ) {
+                TftMapMathAndParser.parseSharedMapInput(clipText)
+            } else null
+
+            if (parsedClip != null && !parsedClip.label.equals(mapEngine.uiState.value.destinationLabel, ignoreCase = true)) {
+                cardClipboard?.visibility = View.VISIBLE
+                tvClipboardLabel?.text = parsedClip.label.ifBlank { "Copied Map Pin" }
+                cardClipboard?.setOnClickListener {
+                    provideHapticFeedback()
+                    cardClipboard.visibility = View.GONE
+                    if (parsedClip.lat != null && parsedClip.lng != null) {
+                        performStartExactTarget(
+                            com.pulsarnav.app.wifi.PlaceSuggestion(
+                                title = parsedClip.label,
+                                subtitle = "Copied pin",
+                                lat = parsedClip.lat,
+                                lng = parsedClip.lng,
+                                source = "saved"
+                            ),
+                            autoDismissSheet = true
+                        )
+                    } else {
+                        performStartRoute(clipText!!, autoDismissSheet = true)
+                    }
+                }
+            }
+        }
 
         etInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
                 ivClear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
             }
-            override fun afterTextChanged(s: Editable?) {}
+            override fun afterTextChanged(s: Editable?) {
+                val text = s?.toString().orEmpty()
+                if (suppressNextSearch) {
+                    suppressNextSearch = false
+                    return
+                }
+                if (selectedExactTarget != null && !selectedExactTarget!!.title.equals(text.trim(), ignoreCase = true)) {
+                    selectedExactTarget = null
+                }
+                scheduleLivePlaceSearch(text)
+            }
         })
         ivClear.setOnClickListener {
+            selectedExactTarget = null
             etInput.setText("")
         }
 
@@ -6638,67 +6990,14 @@ class MainActivity : AppCompatActivity() {
             btnStop.visibility = View.VISIBLE
         }
 
-        fun performStartRoute(targetInput: String) {
-            val q = targetInput.trim()
-            if (q.isBlank()) {
-                showFeedback("Please enter a destination or address", isAlert = true)
-                return
-            }
-            cardPreview.visibility = View.VISIBLE
-            pbResolving.visibility = View.VISIBLE
-            tvPreviewTitle.text = q
-            tvPreviewStats.text = "Resolving coordinates over mobile data..."
-            btnStart.isEnabled = false
-            btnStop.visibility = View.GONE
-
-            val wifiMgr = TftWifiMirrorManager.getInstance(this@MainActivity)
-            appSettings.primaryNavMode = AppSettings.NAV_MODE_TFT_MAP
-            appSettings.tftMirrorMode = AppSettings.TFT_MODE_LIVE_MAP
-            refreshPrimaryModeButtons()
-            BikeBleForegroundService.startForLocationNavigation(this@MainActivity)
-            if (wifiMgr.mirrorState.value.status == TftMirrorStatus.IDLE) {
-                if (bleManager.isConnectedToTftCluster() && isWifiEnabled() && getMissingTftWifiPermissions().isEmpty()) {
-                    startTftHudMirror()
-                } else if (isAccountTabVisible.value || fullscreenTftDialog?.isShowing == true) {
-                    wifiMgr.startLocalDebugPreview()
-                }
-            }
-
-            mapEngine.startRouteFromInput(q) { ok, message ->
-                runOnUiThread {
-                    pbResolving.visibility = View.GONE
-                    btnStart.isEnabled = true
-                    if (ok) {
-                        val state = mapEngine.uiState.value
-                        tvPreviewTitle.text = state.destinationLabel.ifBlank { q }
-                        tvPreviewStats.text = listOfNotNull(
-                            state.remainingDistanceText.ifBlank { null },
-                            state.remainingEtaText.ifBlank { null }
-                        ).joinToString(" • ").ifBlank { "Route ready" }
-                        btnStop.visibility = View.VISIBLE
-                        showFeedback(message)
-                        if (autoStart) {
-                            lifecycleScope.launch {
-                                kotlinx.coroutines.delay(1200)
-                                if (dialog.isShowing) dialog.dismiss()
-                            }
-                        }
-                    } else {
-                        tvPreviewStats.text = message
-                        showFeedback(message, isAlert = true)
-                    }
-                }
-            }
-        }
-
         fun refreshRecentList() {
             layoutRecentList.removeAllViews()
             val recents = TftMapMathAndParser.parseRecentDests(appSettings.navV2RecentDestsJson)
             if (recents.isEmpty()) {
                 val emptyTv = TextView(this@MainActivity).apply {
-                    text = "No recent trips yet. Search or share from Google Maps."
+                    text = "No recent trips yet. Search above or tap Share → PulsarNav in Google Maps."
                     textSize = 12f
-                    setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                    setTextColor(theme.textSecondaryColor)
                     setPadding(0, dpToPx(4), 0, dpToPx(8))
                 }
                 layoutRecentList.addView(emptyTv)
@@ -6714,18 +7013,33 @@ class MainActivity : AppCompatActivity() {
                         isClickable = true
                         isFocusable = true
                         setBackgroundResource(R.drawable.rounded_box)
-                        backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.surface_card))
+                        backgroundTintList = ColorStateList.valueOf(theme.cardColor)
                         setPadding(dpToPx(12), dpToPx(8), dpToPx(12), dpToPx(8))
                         setOnClickListener {
-                            etInput.setText(dest.name)
-                            etInput.setSelection(dest.name.length)
-                            performStartRoute(dest.name)
+                            provideHapticFeedback()
+                            if (NavigationIntentLauncher.hasValidCoordinates(dest.lat, dest.lng)) {
+                                performStartExactTarget(
+                                    com.pulsarnav.app.wifi.PlaceSuggestion(
+                                        title = dest.name,
+                                        subtitle = "Recent trip",
+                                        lat = dest.lat,
+                                        lng = dest.lng,
+                                        source = "recent"
+                                    ),
+                                    autoDismissSheet = true
+                                )
+                            } else {
+                                suppressNextSearch = true
+                                etInput.setText(dest.name)
+                                etInput.setSelection(dest.name.length)
+                                performStartRoute(dest.name, autoDismissSheet = true)
+                            }
                         }
                     }
                     val icon = ImageView(this@MainActivity).apply {
                         layoutParams = LinearLayout.LayoutParams(dpToPx(20), dpToPx(20))
                         setImageResource(R.drawable.ic_trips)
-                        imageTintList = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.wine_red_light))
+                        imageTintList = ColorStateList.valueOf(theme.accentColor)
                     }
                     val label = TextView(this@MainActivity).apply {
                         layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -6735,22 +7049,21 @@ class MainActivity : AppCompatActivity() {
                         textSize = 13f
                         maxLines = 1
                         ellipsize = TextUtils.TruncateAt.END
-                        setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_primary))
+                        setTextColor(theme.textPrimaryColor)
                     }
                     val arrow = ImageView(this@MainActivity).apply {
                         layoutParams = LinearLayout.LayoutParams(dpToPx(16), dpToPx(16))
                         setImageResource(R.drawable.ic_navigation)
-                        imageTintList = ColorStateList.valueOf(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+                        imageTintList = ColorStateList.valueOf(theme.textSecondaryColor)
                         rotation = 45f
                     }
                     row.addView(icon)
                     row.addView(label)
                     row.addView(arrow)
                     layoutRecentList.addView(row)
-                    val space = View(this@MainActivity).apply {
+                    layoutRecentList.addView(View(this@MainActivity).apply {
                         layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dpToPx(6))
-                    }
-                    layoutRecentList.addView(space)
+                    })
                 }
             }
         }
@@ -6758,40 +7071,66 @@ class MainActivity : AppCompatActivity() {
 
         // Quick shortcut chips
         sheetView.findViewById<View>(R.id.chipNavHome).setOnClickListener {
-            val addr = appSettings.homeAddress.ifBlank { "Home" }
-            etInput.setText(addr)
-            etInput.setSelection(etInput.text.length)
-            if (addr != "Home") performStartRoute(addr)
+            provideHapticFeedback()
+            if (NavigationIntentLauncher.hasValidCoordinates(appSettings.homeLat, appSettings.homeLng)) {
+                val lbl = appSettings.homeAddress.trim().ifBlank { "Home" }
+                performStartExactTarget(
+                    com.pulsarnav.app.wifi.PlaceSuggestion("Home", lbl, appSettings.homeLat, appSettings.homeLng, source = "saved"),
+                    autoDismissSheet = true
+                )
+            } else {
+                val addr = appSettings.homeAddress.ifBlank { "Home" }
+                suppressNextSearch = addr != "Home"
+                etInput.setText(addr)
+                etInput.setSelection(etInput.text.length)
+                if (addr != "Home") performStartRoute(addr, autoDismissSheet = true)
+            }
         }
         sheetView.findViewById<View>(R.id.chipNavWork).setOnClickListener {
-            val addr = appSettings.workAddress.ifBlank { "Work" }
-            etInput.setText(addr)
-            etInput.setSelection(etInput.text.length)
-            if (addr != "Work") performStartRoute(addr)
+            provideHapticFeedback()
+            if (NavigationIntentLauncher.hasValidCoordinates(appSettings.workLat, appSettings.workLng)) {
+                val lbl = appSettings.workAddress.trim().ifBlank { "Work" }
+                performStartExactTarget(
+                    com.pulsarnav.app.wifi.PlaceSuggestion("Work", lbl, appSettings.workLat, appSettings.workLng, source = "saved"),
+                    autoDismissSheet = true
+                )
+            } else {
+                val addr = appSettings.workAddress.ifBlank { "Work" }
+                suppressNextSearch = addr != "Work"
+                etInput.setText(addr)
+                etInput.setSelection(etInput.text.length)
+                if (addr != "Work") performStartRoute(addr, autoDismissSheet = true)
+            }
         }
         sheetView.findViewById<View>(R.id.chipNavPetrol).setOnClickListener {
+            provideHapticFeedback()
             etInput.setText("Petrol Pump")
             etInput.setSelection(etInput.text.length)
-            performStartRoute("Petrol Pump")
         }
         sheetView.findViewById<View>(R.id.chipNavHospital).setOnClickListener {
+            provideHapticFeedback()
             etInput.setText("Hospital")
             etInput.setSelection(etInput.text.length)
-            performStartRoute("Hospital")
         }
         sheetView.findViewById<View>(R.id.chipNavService).setOnClickListener {
+            provideHapticFeedback()
             etInput.setText("Bajaj Service Center")
             etInput.setSelection(etInput.text.length)
-            performStartRoute("Bajaj Service Center")
+        }
+        sheetView.findViewById<View>(R.id.chipNavGmapPin)?.setOnClickListener {
+            provideHapticFeedback()
+            dialog.dismiss()
+            showFeedback("Search or drop a pin in Maps, then tap Share → PulsarNav")
+            launchGoogleMapsForCastScreenFirst(etInput.text.toString().trim().ifBlank { null })
         }
 
         btnStart.setOnClickListener {
-            performStartRoute(etInput.text.toString())
+            performStartRoute(etInput.text.toString(), autoDismissSheet = true)
         }
 
         etInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH) {
-                performStartRoute(etInput.text.toString())
+                performStartRoute(etInput.text.toString(), autoDismissSheet = true)
                 true
             } else false
         }
@@ -6818,11 +7157,19 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (!initialInput.isNullOrBlank()) {
-            etInput.setText(initialInput)
-            etInput.setSelection(initialInput.length)
+            val parsedShared = TftMapMathAndParser.parseSharedMapInput(initialInput)
+            val cleanFieldText = parsedShared?.label?.takeIf {
+                it.isNotBlank() && !it.startsWith("http", ignoreCase = true)
+            } ?: initialInput
+            suppressNextSearch = true
+            etInput.setText(cleanFieldText)
+            etInput.setSelection(cleanFieldText.length)
             if (autoStart) {
-                performStartRoute(initialInput)
+                performStartRoute(initialInput, autoDismissSheet = true)
             }
+        } else {
+            etInput.requestFocus()
+            dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
         }
 
         dialog.show()

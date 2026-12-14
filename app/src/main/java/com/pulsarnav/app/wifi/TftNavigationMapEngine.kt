@@ -14,9 +14,11 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
@@ -39,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -123,6 +126,15 @@ data class ParsedMapTarget(
     val lng: Double? = null,
     val query: String? = null,
     val urlToResolve: String? = null
+)
+
+data class PlaceSuggestion(
+    val title: String,
+    val subtitle: String,
+    val lat: Double,
+    val lng: Double,
+    val distanceMeters: Double? = null,
+    val source: String = "search" // "saved", "recent", "search"
 )
 
 data class RouteProgressSnapshot(
@@ -410,7 +422,8 @@ object TftMapMathAndParser {
         }
 
         parseLatLngPair(text)?.let { (la, ln) ->
-            return ParsedMapTarget(label = String.format(Locale.US, "%.4f, %.4f", la, ln), lat = la, lng = ln)
+            val label = cleanLabelFromQuery(text) ?: String.format(Locale.US, "%.4f, %.4f", la, ln)
+            return ParsedMapTarget(label = label, lat = la, lng = ln)
         }
 
         return ParsedMapTarget(label = text.take(48), query = text)
@@ -772,6 +785,116 @@ object TftMapMathAndParser {
         return arr.toString()
     }
 
+    fun parsePhotonSearchResults(
+        jsonStr: String,
+        originLat: Double? = null,
+        originLng: Double? = null,
+        maxResults: Int = 8
+    ): List<PlaceSuggestion> {
+        val out = ArrayList<PlaceSuggestion>()
+        try {
+            val features = JSONObject(jsonStr).optJSONArray("features") ?: return out
+            for (i in 0 until features.length()) {
+                val feat = features.optJSONObject(i) ?: continue
+                val coords = feat.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                if (coords.length() < 2) continue
+                val lng = coords.optDouble(0, Double.NaN)
+                val lat = coords.optDouble(1, Double.NaN)
+                if (!NavigationIntentLauncher.hasValidCoordinates(lat, lng)) continue
+
+                val props = feat.optJSONObject("properties") ?: JSONObject()
+                val rawName = props.optString("name").trim()
+                val street = listOfNotNull(
+                    props.optString("housenumber").trim().takeIf { it.isNotBlank() },
+                    props.optString("street").trim().takeIf { it.isNotBlank() }
+                ).joinToString(" ")
+                val area = listOf(
+                    props.optString("suburb").trim(),
+                    props.optString("district").trim(),
+                    props.optString("locality").trim(),
+                    props.optString("city").trim(),
+                    props.optString("county").trim(),
+                    props.optString("state").trim()
+                ).filter { it.isNotBlank() }
+
+                val title = rawName.ifBlank { street }.ifBlank { area.firstOrNull() ?: "Pinned Location" }
+                val subParts = LinkedHashSet<String>()
+                if (street.isNotBlank() && !street.equals(title, ignoreCase = true)) subParts.add(street)
+                for (token in area) {
+                    if (!token.equals(title, ignoreCase = true) && subParts.size < 3) {
+                        subParts.add(token)
+                    }
+                }
+                val subtitle = subParts.joinToString(", ").ifBlank {
+                    props.optString("country").trim().ifBlank {
+                        String.format(Locale.US, "%.4f, %.4f", lat, lng)
+                    }
+                }
+
+                val distM = if (originLat != null && originLng != null &&
+                    NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)
+                ) {
+                    haversineMeters(originLat, originLng, lat, lng)
+                } else null
+
+                val duplicate = out.any { existing ->
+                    existing.title.equals(title, ignoreCase = true) &&
+                        haversineMeters(existing.lat, existing.lng, lat, lng) < 80.0
+                }
+                if (!duplicate) {
+                    out.add(PlaceSuggestion(title, subtitle, lat, lng, distM, source = "search"))
+                    if (out.size >= maxResults) break
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    fun parseNominatimSearchResults(
+        jsonStr: String,
+        originLat: Double? = null,
+        originLng: Double? = null,
+        maxResults: Int = 6
+    ): List<PlaceSuggestion> {
+        val out = ArrayList<PlaceSuggestion>()
+        try {
+            val arr = JSONArray(jsonStr)
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                val lng = obj.optString("lon").toDoubleOrNull() ?: continue
+                if (!NavigationIntentLauncher.hasValidCoordinates(lat, lng)) continue
+
+                val display = obj.optString("display_name").trim()
+                val shortName = obj.optString("name").trim()
+                val parts = display.split(',').map { it.trim() }.filter { it.isNotBlank() }
+                val title = shortName.ifBlank { parts.firstOrNull() ?: "Pinned Location" }
+                val subtitle = parts.filterNot { it.equals(title, ignoreCase = true) }
+                    .take(3)
+                    .joinToString(", ")
+                    .ifBlank { String.format(Locale.US, "%.4f, %.4f", lat, lng) }
+
+                val distM = if (originLat != null && originLng != null &&
+                    NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)
+                ) {
+                    haversineMeters(originLat, originLng, lat, lng)
+                } else null
+
+                val duplicate = out.any { existing ->
+                    existing.title.equals(title, ignoreCase = true) &&
+                        haversineMeters(existing.lat, existing.lng, lat, lng) < 80.0
+                }
+                if (!duplicate) {
+                    out.add(PlaceSuggestion(title, subtitle, lat, lng, distM, source = "search"))
+                    if (out.size >= maxResults) break
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
     private fun extractLabelAroundUrl(fullText: String, url: String): String? {
         val routeMatch = Regex("""(?i)(?:shared route\s+)?from\s+.*?\s+to\s+([^.\n\r]+?)(?:\s+via\b|[.\n\r]|$)""").find(fullText)
         if (routeMatch != null) {
@@ -1026,6 +1149,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     private val appSettings = AppSettings.getInstance(context)
     private val bleManager = BajajBleManager.getInstance(context)
     private val tileCache = OsmTileCache(context)
+    private val placeSearchCache = LruCache<String, List<PlaceSuggestion>>(32)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _uiState = MutableStateFlow(
@@ -1498,6 +1622,172 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     }
 
     /**
+     * Resolves exact destination coordinates immediately without text geocoding, computes an OSRM
+     * route using current or cached GPS origin, and starts Open TFT Map navigation + BLE TBT.
+     */
+    fun startRouteToExactCoordinates(
+        lat: Double,
+        lng: Double,
+        label: String,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
+        if (!NavigationIntentLauncher.hasValidCoordinates(lat, lng)) {
+            onResult?.invoke(false, "Invalid destination coordinates")
+            return
+        }
+        val cleanLabel = label.trim().ifBlank { String.format(Locale.US, "%.4f, %.4f", lat, lng) }.take(48)
+        arrivalClearJob?.cancel()
+        arrivalClearJob = null
+        pendingRouteTarget = null
+        startLocationTracking()
+        _uiState.update {
+            it.copy(
+                isLoadingRoute = true,
+                destinationLabel = cleanLabel,
+                statusMessage = "Calculating route to $cleanLabel..."
+            )
+        }
+        onMapInvalidated?.invoke()
+        scope.launch {
+            launchRouteToResolvedCoordinates(lat, lng, cleanLabel, onResult)
+        }
+    }
+
+    /**
+     * Fast place search combining instant saved/recent matches with GPS-biased Photon + Nominatim
+     * autocomplete. Safe to invoke on every debounced keystroke inside the Navigation Hub.
+     */
+    suspend fun searchPlaces(
+        rawQuery: String,
+        savedPlaces: List<PlaceSuggestion> = emptyList(),
+        recents: List<RecentDestination> = emptyList(),
+        limit: Int = 7
+    ): List<PlaceSuggestion> = withContext(Dispatchers.IO) {
+        val q = rawQuery.trim()
+        val origin = getOriginCoordinatesFallback()
+        val originLat = origin?.first
+        val originLng = origin?.second
+
+        val localMatches = ArrayList<PlaceSuggestion>()
+        for (saved in savedPlaces) {
+            if (q.isBlank() ||
+                saved.title.contains(q, ignoreCase = true) ||
+                saved.subtitle.contains(q, ignoreCase = true)
+            ) {
+                val dist = if (originLat != null && originLng != null) {
+                    TftMapMathAndParser.haversineMeters(originLat, originLng, saved.lat, saved.lng)
+                } else null
+                localMatches.add(saved.copy(distanceMeters = dist, source = "saved"))
+            }
+        }
+        for (rec in recents) {
+            if (!NavigationIntentLauncher.hasValidCoordinates(rec.lat, rec.lng)) continue
+            if (q.isNotBlank() && !rec.name.contains(q, ignoreCase = true)) continue
+            val dupSaved = localMatches.any {
+                it.title.equals(rec.name, ignoreCase = true) &&
+                    TftMapMathAndParser.haversineMeters(it.lat, it.lng, rec.lat, rec.lng) < 80.0
+            }
+            if (!dupSaved) {
+                val dist = if (originLat != null && originLng != null) {
+                    TftMapMathAndParser.haversineMeters(originLat, originLng, rec.lat, rec.lng)
+                } else null
+                localMatches.add(
+                    PlaceSuggestion(
+                        title = rec.name,
+                        subtitle = "Recent trip",
+                        lat = rec.lat,
+                        lng = rec.lng,
+                        distanceMeters = dist,
+                        source = "recent"
+                    )
+                )
+            }
+        }
+
+        if (q.length < 2) {
+            return@withContext localMatches.take(limit)
+        }
+
+        val cacheKey = "${q.lowercase(Locale.ROOT)}|${originLat?.let { "%.2f".format(Locale.US, it) } ?: ""}|${originLng?.let { "%.2f".format(Locale.US, it) } ?: ""}"
+        val remoteMatches = placeSearchCache.get(cacheKey) ?: run {
+            val fetched = queryRemotePlaces(q, originLat, originLng, limit)
+            if (fetched.isNotEmpty()) {
+                placeSearchCache.put(cacheKey, fetched)
+            }
+            fetched
+        }
+
+        val combined = ArrayList<PlaceSuggestion>(localMatches.size + remoteMatches.size)
+        combined.addAll(localMatches)
+        for (item in remoteMatches) {
+            val dup = combined.any { existing ->
+                existing.title.equals(item.title, ignoreCase = true) &&
+                    TftMapMathAndParser.haversineMeters(existing.lat, existing.lng, item.lat, item.lng) < 80.0
+            }
+            if (!dup) {
+                combined.add(item)
+                if (combined.size >= limit) break
+            }
+        }
+        combined
+    }
+
+    private fun queryRemotePlaces(
+        query: String,
+        originLat: Double?,
+        originLng: Double?,
+        limit: Int
+    ): List<PlaceSuggestion> {
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        val bias = if (originLat != null && originLng != null &&
+            NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)
+        ) {
+            String.format(Locale.US, "&lat=%.5f&lon=%.5f", originLat, originLng)
+        } else {
+            ""
+        }
+
+        val photonUrl = "https://photon.komoot.io/api/?q=$encoded&limit=$limit$bias"
+        CellularNetworkHttp.getText(context, photonUrl, connectTimeoutMs = 3000, readTimeoutMs = 4000)?.let { raw ->
+            val parsed = TftMapMathAndParser.parsePhotonSearchResults(raw, originLat, originLng, limit)
+            if (parsed.isNotEmpty()) return parsed
+        }
+
+        val nominatimUrl = "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&addressdetails=1&limit=${limit.coerceAtMost(6)}"
+        CellularNetworkHttp.getText(context, nominatimUrl, connectTimeoutMs = 3500, readTimeoutMs = 4500)?.let { raw ->
+            val parsed = TftMapMathAndParser.parseNominatimSearchResults(raw, originLat, originLng, limit)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
+    }
+
+    private fun getOriginCoordinatesFallback(): Pair<Double, Double>? {
+        val currentState = _uiState.value
+        if (currentState.hasGpsFix && NavigationIntentLauncher.hasValidCoordinates(currentState.lat, currentState.lng)) {
+            return currentState.lat to currentState.lng
+        }
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return null
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
+        var best: Location? = null
+        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)) {
+            val cand = try {
+                lm.getLastKnownLocation(provider)
+            } catch (_: SecurityException) {
+                null
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            if (!NavigationIntentLauncher.hasValidCoordinates(cand.latitude, cand.longitude)) continue
+            if (best == null || cand.time > best.time) {
+                best = cand
+            }
+        }
+        return best?.let { it.latitude to it.longitude }
+    }
+
+    /**
      * Resolves a shared Google Maps URL, `geo:` URI, coordinate pair, or address query over
      * Cellular data and computes an OSRM route + offline-safe Live Map + BLE Turn-by-Turn stream.
      */
@@ -1561,52 +1851,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                     return@launch
                 }
 
-                try {
-                    val settings = com.pulsarnav.app.data.AppSettings.getInstance(context)
-                    settings.navV2RecentDestsJson = TftMapMathAndParser.appendRecentDest(
-                        settings.navV2RecentDestsJson,
-                        RecentDestination(destLabel, destLat, destLng)
-                    )
-                } catch (_: Exception) {
-                }
-
-                val currentState = _uiState.value
-                val originLat = currentState.lat
-                val originLng = currentState.lng
-                if (!currentState.hasGpsFix || !NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)) {
-                    // Queue pending target and preview on destination without overwriting real GPS coordinates.
-                    pendingRouteTarget = PendingRouteTarget(GeoPoint(destLat, destLng), destLabel)
-                    _uiState.update {
-                        it.copy(
-                            isLoadingRoute = false,
-                            destinationLabel = destLabel,
-                            previewLat = destLat,
-                            previewLng = destLng,
-                            statusMessage = "Waiting for GPS lock ($destLabel)"
-                        )
-                    }
-                    onMapInvalidated?.invoke()
-                    onResult?.invoke(true, "Waiting for GPS lock; route queued for $destLabel")
-                    return@launch
-                }
-
-                val snap = startRouteWithResult(
-                    origin = GeoPoint(originLat, originLng),
-                    dest = GeoPoint(destLat, destLng),
-                    label = destLabel
-                )
-                if (snap != null) {
-                    onResult?.invoke(true, "TFT Map Route started: $destLabel (${TftMapMathAndParser.formatDistanceMeters(snap.remainingTotalMeters)})")
-                } else {
-                    _uiState.update {
-                        it.copy(
-                            isLoadingRoute = false,
-                            statusMessage = "OSRM offline — showing destination pin"
-                        )
-                    }
-                    onMapInvalidated?.invoke()
-                    onResult?.invoke(false, "Could not fetch route (check mobile data)")
-                }
+                launchRouteToResolvedCoordinates(destLat, destLng, destLabel, onResult)
             } catch (e: Exception) {
                 Log.w(TAG, "Route resolution failed: ${e.message}")
                 _uiState.update {
@@ -1618,6 +1863,56 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 onMapInvalidated?.invoke()
                 onResult?.invoke(false, "Route lookup failed: ${e.message}")
             }
+        }
+    }
+
+    private fun launchRouteToResolvedCoordinates(
+        destLat: Double,
+        destLng: Double,
+        destLabel: String,
+        onResult: ((Boolean, String) -> Unit)?
+    ) {
+        try {
+            appSettings.navV2RecentDestsJson = TftMapMathAndParser.appendRecentDest(
+                appSettings.navV2RecentDestsJson,
+                RecentDestination(destLabel, destLat, destLng)
+            )
+        } catch (_: Exception) {
+        }
+
+        val originCoords = getOriginCoordinatesFallback()
+        if (originCoords == null) {
+            pendingRouteTarget = PendingRouteTarget(GeoPoint(destLat, destLng), destLabel)
+            _uiState.update {
+                it.copy(
+                    isLoadingRoute = false,
+                    destinationLabel = destLabel,
+                    previewLat = destLat,
+                    previewLng = destLng,
+                    statusMessage = "Waiting for GPS lock ($destLabel)"
+                )
+            }
+            onMapInvalidated?.invoke()
+            onResult?.invoke(true, "Waiting for GPS lock; route queued for $destLabel")
+            return
+        }
+
+        val snap = startRouteWithResult(
+            origin = GeoPoint(originCoords.first, originCoords.second),
+            dest = GeoPoint(destLat, destLng),
+            label = destLabel
+        )
+        if (snap != null) {
+            onResult?.invoke(true, "TFT Map Route started: $destLabel (${TftMapMathAndParser.formatDistanceMeters(snap.remainingTotalMeters)})")
+        } else {
+            _uiState.update {
+                it.copy(
+                    isLoadingRoute = false,
+                    statusMessage = "OSRM offline — showing destination pin"
+                )
+            }
+            onMapInvalidated?.invoke()
+            onResult?.invoke(false, "Could not fetch route (check mobile data)")
         }
     }
 
@@ -1679,36 +1974,18 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     }
 
     private fun geocodeQuery(query: String): Pair<Double, Double>? {
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        // Try Photon first with location bias if GPS available, fallback to Nominatim
-        val state = _uiState.value
-        val bias = if (state.hasGpsFix) "&lat=${state.lat}&lon=${state.lng}" else ""
-        val photonUrl = "https://photon.komoot.io/api/?q=$encoded&limit=1$bias"
-        CellularNetworkHttp.getText(context, photonUrl, connectTimeoutMs = 4000, readTimeoutMs = 5000)?.let { raw ->
-            try {
-                val features = JSONObject(raw).optJSONArray("features")
-                if (features != null && features.length() > 0) {
-                    val coords = features.getJSONObject(0).optJSONObject("geometry")?.optJSONArray("coordinates")
-                    if (coords != null && coords.length() >= 2) {
-                        val ln = coords.getDouble(0)
-                        val la = coords.getDouble(1)
-                        if (NavigationIntentLauncher.hasValidCoordinates(la, ln)) return la to ln
-                    }
-                }
-            } catch (_: Exception) {
-            }
+        val origin = getOriginCoordinatesFallback()
+        val remote = queryRemotePlaces(query.trim(), origin?.first, origin?.second, limit = 1)
+        if (remote.isNotEmpty()) {
+            return remote[0].lat to remote[0].lng
         }
-        val nominatimUrl = "https://nominatim.openstreetmap.org/search?q=$encoded&format=json&limit=1"
-        CellularNetworkHttp.getText(context, nominatimUrl, connectTimeoutMs = 4500, readTimeoutMs = 5500)?.let { raw ->
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
             try {
-                val arr = JSONArray(raw)
-                if (arr.length() > 0) {
-                    val o = arr.getJSONObject(0)
-                    val la = o.optString("lat").toDoubleOrNull()
-                    val ln = o.optString("lon").toDoubleOrNull()
-                    if (la != null && ln != null && NavigationIntentLauncher.hasValidCoordinates(la, ln)) {
-                        return la to ln
-                    }
+                @Suppress("DEPRECATION")
+                val list = Geocoder(context, Locale.getDefault()).getFromLocationName(query.trim(), 1)
+                val first = list?.firstOrNull()
+                if (first != null && NavigationIntentLauncher.hasValidCoordinates(first.latitude, first.longitude)) {
+                    return first.latitude to first.longitude
                 }
             } catch (_: Exception) {
             }
