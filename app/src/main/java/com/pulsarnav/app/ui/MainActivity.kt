@@ -352,9 +352,9 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (binding.scrollFuel.visibility == View.VISIBLE ||
-                    binding.scrollSupport.visibility == View.VISIBLE ||
-                    binding.scrollSettings.visibility == View.VISIBLE
+                if (binding.tabFuel.root.visibility == View.VISIBLE ||
+                    binding.tabSupport.root.visibility == View.VISIBLE ||
+                    binding.tabSettings.root.visibility == View.VISIBLE
                 ) {
                     binding.bottomNav.selectedItemId = R.id.nav_home
                 } else {
@@ -425,7 +425,7 @@ class MainActivity : AppCompatActivity() {
         // Show introduction / vehicle setup on first launch if not configured yet
         updateQuickNavButtons()
         updateFuelPriceUi()
-        binding.tvAppVersionTitle.text = "PulsarNav Companion v${com.pulsarnav.app.BuildConfig.VERSION_NAME}"
+        binding.tabSettings.tvAppVersionTitle.text = "PulsarNav • Az-har Edition v${com.pulsarnav.app.BuildConfig.VERSION_NAME}"
 
         binding.root.post {
             if (!appSettings.isSetupCompleted) {
@@ -516,7 +516,7 @@ class MainActivity : AppCompatActivity() {
         fullscreenTftMetricsView = null
         fullscreenTftTouchView = null
         if (::binding.isInitialized) {
-            binding.labsTftDebug.ivTftDebugPreview.setImageDrawable(null)
+            binding.tabSettings.labsTftDebug.ivTftDebugPreview.setImageDrawable(null)
         }
         synchronized(previewDecodeLock) {
             previewBitmapSlots.fill(null)
@@ -614,7 +614,7 @@ class MainActivity : AppCompatActivity() {
         outState.putString("active_tab_key", tabKey)
         outState.putString("key_pending_wifi_action", pendingWifiActionType.name)
         if (::binding.isInitialized) {
-            outState.putInt("account_scroll_y", binding.scrollSettings.scrollY)
+            outState.putInt("account_scroll_y", binding.tabSettings.root.scrollY)
         }
         if (::appSettings.isInitialized) {
             appSettings.activeTabKey = tabKey
@@ -635,7 +635,7 @@ class MainActivity : AppCompatActivity() {
         if (savedTab != currentActiveTabId) {
             restoreActiveTab(savedTab, preservedAccountScrollY = savedAccountScrollY)
         } else if (savedTab == R.id.nav_account && savedAccountScrollY > 0) {
-            binding.scrollSettings.post { binding.scrollSettings.scrollTo(0, savedAccountScrollY) }
+            binding.tabSettings.root.post { binding.tabSettings.root.scrollTo(0, savedAccountScrollY) }
         }
     }
 
@@ -701,10 +701,10 @@ class MainActivity : AppCompatActivity() {
                 appSettings.activeTabKey = tabIdToKey(item.itemId)
             }
             when (item.itemId) {
-                R.id.nav_home -> switchTab(binding.scrollCockpit)
-                R.id.nav_fuel -> switchTab(binding.scrollFuel)
-                R.id.nav_support -> switchTab(binding.scrollSupport)
-                R.id.nav_account -> switchTab(binding.scrollSettings)
+                R.id.nav_home -> switchTab(binding.tabCockpit.root)
+                R.id.nav_fuel -> switchTab(binding.tabFuel.root)
+                R.id.nav_support -> switchTab(binding.tabSupport.root)
+                R.id.nav_account -> switchTab(binding.tabSettings.root)
                 else -> false
             }
         }
@@ -712,15 +712,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun restoreActiveTab(tabId: Int, preservedAccountScrollY: Int = 0) {
         val targetView = when (tabId) {
-            R.id.nav_fuel -> binding.scrollFuel
-            R.id.nav_support -> binding.scrollSupport
-            R.id.nav_account -> binding.scrollSettings
-            else -> binding.scrollCockpit
+            R.id.nav_fuel -> binding.tabFuel.root
+            R.id.nav_support -> binding.tabSupport.root
+            R.id.nav_account -> binding.tabSettings.root
+            else -> binding.tabCockpit.root
         }
         val normalizedId = when (targetView) {
-            binding.scrollFuel -> R.id.nav_fuel
-            binding.scrollSupport -> R.id.nav_support
-            binding.scrollSettings -> R.id.nav_account
+            binding.tabFuel.root -> R.id.nav_fuel
+            binding.tabSupport.root -> R.id.nav_support
+            binding.tabSettings.root -> R.id.nav_account
             else -> R.id.nav_home
         }
         currentActiveTabId = normalizedId
@@ -737,28 +737,28 @@ class MainActivity : AppCompatActivity() {
             resetAccountScrollToTop = (normalizedId == R.id.nav_account && preservedAccountScrollY == 0)
         )
         if (normalizedId == R.id.nav_account && preservedAccountScrollY > 0) {
-            binding.scrollSettings.post { binding.scrollSettings.scrollTo(0, preservedAccountScrollY) }
+            binding.tabSettings.root.post { binding.tabSettings.root.scrollTo(0, preservedAccountScrollY) }
         }
     }
 
     private fun switchTab(targetView: View, resetAccountScrollToTop: Boolean = true): Boolean {
-        val visibleCount = (if (binding.scrollCockpit.visibility == View.VISIBLE) 1 else 0) +
-            (if (binding.scrollFuel.visibility == View.VISIBLE) 1 else 0) +
-            (if (binding.scrollSupport.visibility == View.VISIBLE) 1 else 0) +
-            (if (binding.scrollSettings.visibility == View.VISIBLE) 1 else 0)
+        val visibleCount = (if (binding.tabCockpit.root.visibility == View.VISIBLE) 1 else 0) +
+            (if (binding.tabFuel.root.visibility == View.VISIBLE) 1 else 0) +
+            (if (binding.tabSupport.root.visibility == View.VISIBLE) 1 else 0) +
+            (if (binding.tabSettings.root.visibility == View.VISIBLE) 1 else 0)
         val alreadyVisible = targetView.visibility == View.VISIBLE && visibleCount == 1
         if (!alreadyVisible) {
-            binding.scrollCockpit.visibility = if (targetView === binding.scrollCockpit) View.VISIBLE else View.GONE
-            binding.scrollFuel.visibility = if (targetView === binding.scrollFuel) View.VISIBLE else View.GONE
-            binding.scrollSupport.visibility = if (targetView === binding.scrollSupport) View.VISIBLE else View.GONE
-            binding.scrollSettings.visibility = if (targetView === binding.scrollSettings) View.VISIBLE else View.GONE
+            binding.tabCockpit.root.visibility = if (targetView === binding.tabCockpit.root) View.VISIBLE else View.GONE
+            binding.tabFuel.root.visibility = if (targetView === binding.tabFuel.root) View.VISIBLE else View.GONE
+            binding.tabSupport.root.visibility = if (targetView === binding.tabSupport.root) View.VISIBLE else View.GONE
+            binding.tabSettings.root.visibility = if (targetView === binding.tabSettings.root) View.VISIBLE else View.GONE
         }
 
-        val isAccount = targetView === binding.scrollSettings
+        val isAccount = targetView === binding.tabSettings.root
         isAccountTabVisible.value = isAccount
         if (isAccount) {
             if (!alreadyVisible && resetAccountScrollToTop) {
-                binding.scrollSettings.scrollTo(0, 0)
+                binding.tabSettings.root.scrollTo(0, 0)
             }
             if (lastRenderedLogText == null) {
                 renderDebugLogsUi(DebugLogRepository.entries.value, forceRender = true)
@@ -770,7 +770,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (targetView === binding.scrollFuel && fuelListThemeDirty && ::fuelLogManager.isInitialized) {
+        if (targetView === binding.tabFuel.root && fuelListThemeDirty && ::fuelLogManager.isInitialized) {
             fuelListThemeDirty = false
             updateFuelList(fuelLogManager.entries.value)
         }
@@ -782,19 +782,19 @@ class MainActivity : AppCompatActivity() {
             provideHapticFeedback()
             showEmergencyQuickActionsSheet()
         }
-        binding.btnRecalibrateCluster.setOnClickListener {
+        binding.tabCockpit.btnRecalibrateCluster.setOnClickListener {
             provideHapticFeedback()
             showClusterRecalibrateBottomSheet()
         }
-        binding.layoutProjectedRange.setOnClickListener {
+        binding.tabCockpit.layoutProjectedRange.setOnClickListener {
             provideHapticFeedback()
             showClusterRecalibrateBottomSheet()
         }
-        binding.layoutHomeOdometer.setOnClickListener {
+        binding.tabCockpit.layoutHomeOdometer.setOnClickListener {
             provideHapticFeedback()
             showClusterRecalibrateBottomSheet()
         }
-        binding.btnEditOdo.setOnClickListener {
+        binding.tabSettings.btnEditOdo.setOnClickListener {
             provideHapticFeedback()
             showClusterRecalibrateBottomSheet()
         }
@@ -808,7 +808,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateSyncTimeDisplay() {
         val syncMs = appSettings.lastSyncedTimestampMs
         if (syncMs <= 0L) {
-            binding.tvSyncTimeSubtext.text = "Not synced yet • Tap Recalibrate"
+            binding.tabCockpit.tvSyncTimeSubtext.text = "Not synced yet • Tap Recalibrate"
             return
         }
         val elapsedMinutes = ((System.currentTimeMillis() - syncMs) / (60 * 1000)).coerceAtLeast(0)
@@ -820,7 +820,7 @@ class MainActivity : AppCompatActivity() {
                 "Synced at ${sdf.format(Date(syncMs))}"
             }
         }
-        binding.tvSyncTimeSubtext.text = text
+        binding.tabCockpit.tvSyncTimeSubtext.text = text
     }
 
     private fun updateHeroRangeDisplay() {
@@ -832,33 +832,33 @@ class MainActivity : AppCompatActivity() {
         val reserveMax = model.reserveCapacityLiters
 
         if (dteKm <= 0 && fuelPercent <= 0) {
-            binding.tvProjectedRange.text = "--"
-            binding.tvDteSubtext.text = "Tap to sync"
-            binding.tvFuelLevelText.text = "0% Tank Level • 0.0L / ${formatDecimal(tankMax)}L"
-            binding.progressFuelLevel.progress = 0
+            binding.tabCockpit.tvProjectedRange.text = "--"
+            binding.tabCockpit.tvDteSubtext.text = "Tap to sync"
+            binding.tabCockpit.tvFuelLevelText.text = "0% Tank Level • 0.0L / ${formatDecimal(tankMax)}L"
+            binding.tabCockpit.progressFuelLevel.progress = 0
         } else {
-            binding.tvProjectedRange.text = if (dteKm > 0) dteKm.toString() else "--"
-            binding.tvDteSubtext.text = "~${formatDecimal(fuelLiters.toDouble())}L in tank"
-            binding.tvFuelLevelText.text = "${fuelPercent}% Tank Level • ${formatDecimal(fuelLiters.toDouble())}L / ${formatDecimal(tankMax)}L"
-            binding.progressFuelLevel.progress = fuelPercent
+            binding.tabCockpit.tvProjectedRange.text = if (dteKm > 0) dteKm.toString() else "--"
+            binding.tabCockpit.tvDteSubtext.text = "~${formatDecimal(fuelLiters.toDouble())}L in tank"
+            binding.tabCockpit.tvFuelLevelText.text = "${fuelPercent}% Tank Level • ${formatDecimal(fuelLiters.toDouble())}L / ${formatDecimal(tankMax)}L"
+            binding.tabCockpit.progressFuelLevel.progress = fuelPercent
         }
 
         // Unified Odometer & Mileage metrics across Home and Account tabs
         val totalOdo = maintenanceManager.status.value.totalOdometerKm
-        binding.tvHomeOdometer.text = formatDecimal(totalOdo)
-        binding.tvAccountOdometer.text = "${formatDecimal(totalOdo)} km"
+        binding.tabCockpit.tvHomeOdometer.text = formatDecimal(totalOdo)
+        binding.tabSettings.tvAccountOdometer.text = "${formatDecimal(totalOdo)} km"
 
         val fuelStats = fuelLogManager.stats.value
         if (fuelStats.averageKmpl > 0.0) {
             val prefix = if (fuelStats.isEstimatedMileage) "~" else ""
             val suffix = if (fuelStats.isEstimatedMileage) "km/l est." else "km/l avg"
-            binding.tvHomeMileage.text = "$prefix${formatDecimal(fuelStats.averageKmpl)} $suffix"
+            binding.tabCockpit.tvHomeMileage.text = "$prefix${formatDecimal(fuelStats.averageKmpl)} $suffix"
         } else {
-            binding.tvHomeMileage.text = "-- km/l"
+            binding.tabCockpit.tvHomeMileage.text = "-- km/l"
         }
 
-        binding.tvTankSpecs.text = "${formatDecimal(tankMax)}L Tank Capacity • ${formatDecimal(reserveMax)}L Res"
-        binding.tvTankReserveNote.text = "Reserve triggers below ${formatDecimal(reserveMax)}L"
+        binding.tabFuel.tvTankSpecs.text = "${formatDecimal(tankMax)}L Tank Capacity • ${formatDecimal(reserveMax)}L Res"
+        binding.tabCockpit.tvTankReserveNote.text = "Reserve triggers below ${formatDecimal(reserveMax)}L"
         updateSyncTimeDisplay()
     }
 
@@ -867,11 +867,11 @@ class MainActivity : AppCompatActivity() {
         val country = appSettings.getActiveCountryProfile()
         val localizedName = VehicleCatalog.getLocalizedBikeName(model, country)
 
-        binding.tvBikeName.text = localizedName
+        binding.tabSettings.tvBikeName.text = localizedName
         val reg = if (appSettings.bikeRegNumber.isNotBlank()) appSettings.bikeRegNumber else "Add Number Plate"
-        binding.tvBikeReg.text = "$reg • ${country.labelTag} ${country.name}"
-        binding.tvProfileName.text = appSettings.riderName.ifBlank { "Rider Profile" }
-        binding.tvTankSpecs.text = "${formatDecimal(model.tankCapacityLiters)}L Tank Capacity • ${formatDecimal(model.reserveCapacityLiters)}L Res"
+        binding.tabSettings.tvBikeReg.text = "$reg • ${country.labelTag} ${country.name}"
+        binding.tabSettings.tvProfileName.text = appSettings.riderName.ifBlank { "Rider Profile" }
+        binding.tabFuel.tvTankSpecs.text = "${formatDecimal(model.tankCapacityLiters)}L Tank Capacity • ${formatDecimal(model.reserveCapacityLiters)}L Res"
     }
 
     private fun updateDocumentsSummary() {
@@ -883,14 +883,14 @@ class MainActivity : AppCompatActivity() {
         val hasPuc = appSettings.docPucPath.isNotBlank() && File(appSettings.docPucPath).exists()
         val uploadedCount = listOf(hasRc, hasIns, hasPuc).count { it }
 
-        binding.tvDocumentsSubtext.text = if (appSettings.docRcNumber.isNotBlank() || uploadedCount > 0) {
+        binding.tabSettings.tvDocumentsSubtext.text = if (appSettings.docRcNumber.isNotBlank() || uploadedCount > 0) {
             "RC ($rc) • Ins ($ins) • PUC ($puc)"
         } else {
             "Upload RC, Insurance & PUC certificates"
         }
         val insStatus = GloveboxExpiryEvaluator.evaluate(hasIns, appSettings.docInsuranceExpiry)
         val pucStatus = GloveboxExpiryEvaluator.evaluate(hasPuc, appSettings.docPucExpiry)
-        binding.tvDocumentsBadge.text = when {
+        binding.tabSettings.tvDocumentsBadge.text = when {
             insStatus == GloveboxDocumentStatus.EXPIRED || pucStatus == GloveboxDocumentStatus.EXPIRED ->
                 "$uploadedCount • EXPIRED"
             insStatus == GloveboxDocumentStatus.EXPIRING_SOON || pucStatus == GloveboxDocumentStatus.EXPIRING_SOON ->
@@ -907,13 +907,13 @@ class MainActivity : AppCompatActivity() {
         val totalSpent = fuelSpent + serviceSpent
         val entries = fuelLogManager.entries.value
 
-        binding.tvTotalInvestment.text = "%s%.0f".format(currency, totalSpent)
-        binding.tvInvestmentSubtext.text = "%s%.0f Fuel • %s%.0f Service".format(currency, fuelSpent, currency, serviceSpent)
-        binding.tvFuelEntriesCount.text = "${entries.size} refill(s) logged"
+        binding.tabFuel.tvTotalInvestment.text = "%s%.0f".format(currency, totalSpent)
+        binding.tabFuel.tvInvestmentSubtext.text = "%s%.0f Fuel • %s%.0f Service".format(currency, fuelSpent, currency, serviceSpent)
+        binding.tabFuel.tvFuelEntriesCount.text = "${entries.size} refill(s) logged"
 
         val fuelRatio = if (totalSpent > 0.0) ((fuelSpent / totalSpent) * 100).toInt().coerceIn(0, 100) else 0
-        binding.progressFuelInvestment.progress = fuelRatio
-        binding.tvFuelRatioCaption.text = if (totalSpent > 0.0) {
+        binding.tabFuel.progressFuelInvestment.progress = fuelRatio
+        binding.tabFuel.tvFuelRatioCaption.text = if (totalSpent > 0.0) {
             "Fuel refills account for $fuelRatio% of total bike expenses"
         } else {
             "Expense distribution across fuel refills and maintenance"
@@ -926,30 +926,30 @@ class MainActivity : AppCompatActivity() {
         val currency = appSettings.currentCurrencySymbol
         val serviceInterval = MaintenanceManager.SERVICE_INTERVAL_KM
 
-        binding.tvSupportTotalInvested.text = String.format(Locale.US, "%s%.0f", currency, totalServiceSpent)
-        binding.tvSupportServiceRecordsCount.text = String.format(Locale.US, "%d service(s) logged", records.size)
+        binding.tabSupport.tvSupportTotalInvested.text = String.format(Locale.US, "%s%.0f", currency, totalServiceSpent)
+        binding.tabSupport.tvSupportServiceRecordsCount.text = String.format(Locale.US, "%d service(s) logged", records.size)
 
         val maint = maintenanceManager.status.value
         if (maint.isServiceOverdue) {
-            binding.tvSupportServiceRemaining.text = "OVERDUE"
-            binding.tvSupportServiceRemainingUnit.visibility = View.GONE
-            binding.tvSupportServiceRemaining.setTextColor(ContextCompat.getColor(this, R.color.status_disconnected))
-            binding.tvServiceHistorySummary.text = "Service Overdue • Immediate maintenance required"
-            binding.progressSupportService.progress = 100
-            binding.tvSupportHealthNote.text = "Schedule periodic service to maintain engine longevity"
+            binding.tabSupport.tvSupportServiceRemaining.text = "OVERDUE"
+            binding.tabSupport.tvSupportServiceRemainingUnit.visibility = View.GONE
+            binding.tabSupport.tvSupportServiceRemaining.setTextColor(ContextCompat.getColor(this, R.color.status_disconnected))
+            binding.tabSupport.tvServiceHistorySummary.text = "Service Overdue • Immediate maintenance required"
+            binding.tabSupport.progressSupportService.progress = 100
+            binding.tabSupport.tvSupportHealthNote.text = "Schedule periodic service to maintain engine longevity"
         } else {
-            binding.tvSupportServiceRemaining.text = String.format(Locale.US, "%.0f", maint.serviceRemainingKm.coerceAtLeast(0.0))
-            binding.tvSupportServiceRemainingUnit.visibility = View.VISIBLE
-            binding.tvSupportServiceRemaining.setTextColor(currentTheme.accentColor)
+            binding.tabSupport.tvSupportServiceRemaining.text = String.format(Locale.US, "%.0f", maint.serviceRemainingKm.coerceAtLeast(0.0))
+            binding.tabSupport.tvSupportServiceRemainingUnit.visibility = View.VISIBLE
+            binding.tabSupport.tvSupportServiceRemaining.setTextColor(currentTheme.accentColor)
 
             val serviceElapsed = (serviceInterval - maint.serviceRemainingKm.coerceIn(0.0, serviceInterval))
             val serviceProgress = ((serviceElapsed / serviceInterval) * 100).toInt().coerceIn(0, 100)
-            binding.progressSupportService.progress = serviceProgress
-            binding.tvServiceHistorySummary.text = "Periodic Service • $serviceProgress% of cycle elapsed"
-            binding.tvSupportHealthNote.text = String.format(Locale.US, "Next routine service due in %.0f km", maint.serviceRemainingKm.coerceAtLeast(0.0))
+            binding.tabSupport.progressSupportService.progress = serviceProgress
+            binding.tabSupport.tvServiceHistorySummary.text = "Periodic Service • $serviceProgress% of cycle elapsed"
+            binding.tabSupport.tvSupportHealthNote.text = String.format(Locale.US, "Next routine service due in %.0f km", maint.serviceRemainingKm.coerceAtLeast(0.0))
         }
-        binding.tvSupportChainRemaining.text = String.format(Locale.US, "Chain Lube: %.0f km left", maint.chainLubeRemainingKm.coerceAtLeast(0.0))
-        binding.tvSupportServiceStatusPill.text = String.format(Locale.US, "%,.0f km Cycle", serviceInterval)
+        binding.tabSupport.tvSupportChainRemaining.text = String.format(Locale.US, "Chain Lube: %.0f km left", maint.chainLubeRemainingKm.coerceAtLeast(0.0))
+        binding.tabSupport.tvSupportServiceStatusPill.text = String.format(Locale.US, "%,.0f km Cycle", serviceInterval)
 
         updateBikeInvestmentDisplay()
     }
@@ -1069,7 +1069,7 @@ class MainActivity : AppCompatActivity() {
             maintenanceManager.setOdometer(enteredOdo)
             recordSyncTime()
             updateHeroRangeDisplay()
-            if (binding.scrollFuel.visibility == View.VISIBLE) {
+            if (binding.tabFuel.root.visibility == View.VISIBLE) {
                 updateFuelList(fuelLogManager.entries.value)
             } else {
                 fuelListThemeDirty = true
@@ -1084,7 +1084,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupListeners() {
         // BLE Scan / Disconnect Button
-        binding.btnScan.setOnClickListener {
+        binding.tabCockpit.btnScan.setOnClickListener {
             provideHapticFeedback()
             when (bleManager.connectionState.value) {
                 is BleConnectionState.Connected -> {
@@ -1098,15 +1098,15 @@ class MainActivity : AppCompatActivity() {
 
         // Ordered Cluster Map & Display Controls:
         // 1) Bluetooth Mapping, 2) TFT Mapping (Default), 3) Screen Mirroring (Last)
-        binding.btnConfigureTftWifi.setOnClickListener {
+        binding.tabCockpit.btnConfigureTftWifi.setOnClickListener {
             provideHapticFeedback()
             showTftWifiConfigDialog()
         }
-        binding.btnModeBluetoothMap.setOnClickListener {
+        binding.tabCockpit.btnModeBluetoothMap.setOnClickListener {
             provideHapticFeedback()
             onBluetoothMappingModeClicked()
         }
-        binding.btnToggleTftHudMirror.setOnClickListener {
+        binding.tabCockpit.btnToggleTftHudMirror.setOnClickListener {
             provideHapticFeedback()
             val wifiMgr = TftWifiMirrorManager.getInstance(this)
             val mirrorState = wifiMgr.mirrorState.value
@@ -1136,7 +1136,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        binding.btnCastLiveScreen.setOnClickListener {
+        binding.tabCockpit.btnCastLiveScreen.setOnClickListener {
             provideHapticFeedback()
             val activeLabel = TftNavigationMapEngine.getInstance(this).uiState.value
                 .takeIf { it.routeActive && it.destinationLabel.isNotBlank() }
@@ -1145,11 +1145,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Notification Access & Maps TBT Troubleshooting
-        binding.btnEnableNotificationAccess.setOnClickListener {
+        binding.tabCockpit.btnEnableNotificationAccess.setOnClickListener {
             provideHapticFeedback()
             openNotificationListenerSettings()
         }
-        binding.rowNotificationAccess.setOnClickListener {
+        binding.tabSettings.rowNotificationAccess.setOnClickListener {
             provideHapticFeedback()
             if (isNotificationAccessGranted()) {
                 showMapsTbtTroubleshooterDialog()
@@ -1157,44 +1157,44 @@ class MainActivity : AppCompatActivity() {
                 openNotificationListenerSettings()
             }
         }
-        binding.tvMapsTbtFixLink.setOnClickListener {
+        binding.tabSettings.tvMapsTbtFixLink.setOnClickListener {
             provideHapticFeedback()
             showMapsTbtTroubleshooterDialog()
         }
-        binding.rowBatteryOptimization.setOnClickListener {
+        binding.tabSettings.rowBatteryOptimization.setOnClickListener {
             provideHapticFeedback()
             requestIgnoreBatteryOptimization()
         }
 
         // Active TFT Live Navigation Dashboard Card
-        binding.cardActiveTftNavigation.setOnClickListener {
+        binding.tabCockpit.cardActiveTftNavigation.setOnClickListener {
             provideHapticFeedback()
             showNavigationHubBottomSheet()
         }
-        binding.btnActiveNavReroute.setOnClickListener {
+        binding.tabCockpit.btnActiveNavReroute.setOnClickListener {
             provideHapticFeedback()
             TftNavigationMapEngine.getInstance(this).triggerManualReroute()
             showFeedback("Recalculating route...")
         }
-        binding.btnActiveNavStop.setOnClickListener {
+        binding.tabCockpit.btnActiveNavStop.setOnClickListener {
             provideHapticFeedback()
             TftNavigationMapEngine.getInstance(this).clearActiveRoute()
             showFeedback("PulsarNav Live Map route cleared")
         }
 
         // Search Bar click -> Built-in Lock-Proof TFT Route OR Google Maps
-        binding.layoutSearchBar.setOnClickListener {
+        binding.tabCockpit.layoutSearchBar.setOnClickListener {
             provideHapticFeedback()
             showNavigationHubBottomSheet()
         }
 
         // Quick Nearby Fuel on Fuel Tab
-        binding.btnFindPumps.setOnClickListener {
+        binding.tabFuel.btnFindPumps.setOnClickListener {
             launchNearbyFuelPumps()
         }
 
         // Turn simulation test bench (Continuous ~800ms stream to motorcycle cluster)
-        binding.btnTestLeft.setOnClickListener {
+        binding.tabSettings.btnTestLeft.setOnClickListener {
             provideHapticFeedback()
             if (bleManager.isSimulationRunning.value && bleManager.currentActiveManeuver.value == Maneuver.TURN_LEFT) {
                 bleManager.stopSimulation()
@@ -1205,7 +1205,7 @@ class MainActivity : AppCompatActivity() {
                 showFeedback("Simulating Left Turn on Cluster (~800ms stream)")
             }
         }
-        binding.btnTestStraight.setOnClickListener {
+        binding.tabSettings.btnTestStraight.setOnClickListener {
             provideHapticFeedback()
             if (bleManager.isSimulationRunning.value && bleManager.currentActiveManeuver.value == Maneuver.STRAIGHT) {
                 bleManager.stopSimulation()
@@ -1216,7 +1216,7 @@ class MainActivity : AppCompatActivity() {
                 showFeedback("Simulating Straight on Cluster (~800ms stream)")
             }
         }
-        binding.btnTestRight.setOnClickListener {
+        binding.tabSettings.btnTestRight.setOnClickListener {
             provideHapticFeedback()
             if (bleManager.isSimulationRunning.value && bleManager.currentActiveManeuver.value == Maneuver.TURN_RIGHT) {
                 bleManager.stopSimulation()
@@ -1227,44 +1227,44 @@ class MainActivity : AppCompatActivity() {
                 showFeedback("Simulating Right Turn on Cluster (~800ms stream)")
             }
         }
-        binding.btnTestRoundabout.setOnClickListener {
+        binding.tabSettings.btnTestRoundabout.setOnClickListener {
             provideHapticFeedback()
             if (bleManager.isSimulationRunning.value && (bleManager.currentActiveManeuver.value == Maneuver.ROUNDABOUT_LEFT || bleManager.currentActiveManeuver.value == Maneuver.ROUNDABOUT_RIGHT)) {
                 if (roundaboutTestState == 1) {
                     roundaboutTestState = 2
                     bleManager.startSimulation(Maneuver.ROUNDABOUT_LEFT, 200, "Exit 2 • Ring Road", roundaboutExit = 2)
                     updateNavDisplay(Maneuver.ROUNDABOUT_LEFT, "200 m", "Exit 2 • Ring Road", "7 min ETA")
-                    binding.btnTestRoundabout.text = "↺  Testing Exit 2 (Tap to Stop)"
+                    binding.tabSettings.btnTestRoundabout.text = "↺  Testing Exit 2 (Tap to Stop)"
                     showFeedback("Simulating Roundabout Exit 2 (OTC byte 7 = 0x02)")
                 } else {
                     roundaboutTestState = 0
                     bleManager.stopSimulation()
-                    binding.btnTestRoundabout.text = "↺  Test Roundabout (Safe / Exit 2)"
+                    binding.tabSettings.btnTestRoundabout.text = "↺  Test Roundabout (Safe / Exit 2)"
                     showFeedback("Roundabout simulation stopped")
                 }
             } else {
                 roundaboutTestState = 1
                 bleManager.startSimulation(Maneuver.ROUNDABOUT_LEFT, 200, "Roundabout • Ring Road", roundaboutExit = 0)
                 updateNavDisplay(Maneuver.ROUNDABOUT_LEFT, "200 m", "Roundabout • Ring Road", "7 min ETA")
-                binding.btnTestRoundabout.text = "↺  Testing Safe Exit 0 (Tap for Exit 2)"
+                binding.tabSettings.btnTestRoundabout.text = "↺  Testing Safe Exit 0 (Tap for Exit 2)"
                 showFeedback("Simulating Safe Roundabout (Exit 0: No exit number misdirection)")
             }
         }
-        binding.btnStopSimulation.setOnClickListener {
+        binding.tabSettings.btnStopSimulation.setOnClickListener {
             provideHapticFeedback()
             roundaboutTestState = 0
-            binding.btnTestRoundabout.text = "↺  Test Roundabout (Safe / Exit 2)"
+            binding.tabSettings.btnTestRoundabout.text = "↺  Test Roundabout (Safe / Exit 2)"
             bleManager.stopSimulation()
             bleManager.stopNavigation()
-            binding.tvDistance.text = "-- m"
-            binding.tvStreetName.text = "Navigation stopped"
-            binding.tvManeuverIcon.text = "⏹"
-            binding.tvEtaBadge.text = "Idle"
+            binding.tabSettings.tvDistance.text = "-- m"
+            binding.tabSettings.tvStreetName.text = "Navigation stopped"
+            binding.tabSettings.tvManeuverIcon.text = "⏹"
+            binding.tabSettings.tvEtaBadge.text = "Idle"
             showFeedback("Simulation Stopped & Cluster Cleared")
         }
 
         // Call & WhatsApp simulation
-        binding.btnSimulateCall.setOnClickListener {
+        binding.tabSettings.btnSimulateCall.setOnClickListener {
             provideHapticFeedback()
             if (callManager.callInfo.value.state == CallState.NO_CALL) {
                 callManager.simulateIncomingCall("Dad (Mobile)", "+91 98765 43210")
@@ -1275,31 +1275,31 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnSimulateWhatsApp.setOnClickListener {
+        binding.tabSettings.btnSimulateWhatsApp.setOnClickListener {
             provideHapticFeedback()
             val sampleSender = "Rahul Sharma"
             bleManager.sendWhatsAppAlert(sampleSender, com.pulsarnav.app.protocol.AlertType.WHATSAPP)
-            binding.tvWhatsAppAlertBanner.text = "WhatsApp Alert: $sampleSender (Showing 6s)"
-            binding.tvWhatsAppAlertBanner.setTextColor(currentTheme.accentColor)
+            binding.tabSettings.tvWhatsAppAlertBanner.text = "WhatsApp Alert: $sampleSender (Showing 6s)"
+            binding.tabSettings.tvWhatsAppAlertBanner.setTextColor(currentTheme.accentColor)
             showFeedback("WhatsApp alert sent to cluster (6s preview)")
         }
 
-        binding.btnSimulateSms.setOnClickListener {
+        binding.tabSettings.btnSimulateSms.setOnClickListener {
             provideHapticFeedback()
             val sampleSender = "Vikram (+91 98765)"
             bleManager.sendWhatsAppAlert(sampleSender, com.pulsarnav.app.protocol.AlertType.SMS)
-            binding.tvWhatsAppAlertBanner.text = "SMS Alert: $sampleSender (Showing 6s)"
-            binding.tvWhatsAppAlertBanner.setTextColor(currentTheme.accentColor)
+            binding.tabSettings.tvWhatsAppAlertBanner.text = "SMS Alert: $sampleSender (Showing 6s)"
+            binding.tabSettings.tvWhatsAppAlertBanner.setTextColor(currentTheme.accentColor)
             showFeedback("SMS alert (0410 type=1) sent to cluster (6s preview)")
         }
 
-        binding.btnSimulateMissedCall.setOnClickListener {
+        binding.tabSettings.btnSimulateMissedCall.setOnClickListener {
             provideHapticFeedback()
             callManager.simulateMissedCall("Mom", "+91 98765 12345")
             showFeedback("Simulating Missed Call Alert on Cluster")
         }
 
-        binding.btnSyncPhonebookCalls.setOnClickListener {
+        binding.tabSettings.btnSyncPhonebookCalls.setOnClickListener {
             provideHapticFeedback()
             if (bleManager.isConnectedToTftCluster()) {
                 bleManager.syncPhonebookAndCalls()
@@ -1310,19 +1310,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.btnGrantTelephonyPerms.setOnClickListener {
+        binding.tabSettings.btnGrantTelephonyPerms.setOnClickListener {
             provideHapticFeedback()
             requestTelephonyAndClusterPermissions()
         }
 
         // Edit Odometer
-        binding.btnEditOdo.setOnClickListener {
+        binding.tabSettings.btnEditOdo.setOnClickListener {
             provideHapticFeedback()
             showClusterRecalibrateBottomSheet()
         }
 
         // Mark Chain Lubed
-        binding.btnMarkChainLubed.setOnClickListener {
+        binding.tabSupport.btnMarkChainLubed.setOnClickListener {
             provideHapticFeedback()
             maintenanceManager.markChainLubed()
             recordSyncTime()
@@ -1330,7 +1330,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Mark Serviced
-        binding.btnMarkServiced.setOnClickListener {
+        binding.tabSupport.btnMarkServiced.setOnClickListener {
             provideHapticFeedback()
             maintenanceManager.markServiceDone()
             recordSyncTime()
@@ -1339,33 +1339,33 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Add Refuel Entry
-        binding.btnAddFuel.setOnClickListener {
+        binding.tabFuel.btnAddFuel.setOnClickListener {
             provideHapticFeedback()
             showRefuelBottomSheet()
         }
-        binding.btnFuelAction.setOnClickListener {
+        binding.tabFuel.btnFuelAction.setOnClickListener {
             provideHapticFeedback()
             showRefuelBottomSheet()
         }
-        binding.layoutFuelInvestment.setOnClickListener {
+        binding.tabFuel.layoutFuelInvestment.setOnClickListener {
             provideHapticFeedback()
             showServiceHistoryDialog()
         }
-        binding.layoutFuelMileage.setOnClickListener {
+        binding.tabFuel.layoutFuelMileage.setOnClickListener {
             provideHapticFeedback()
             showClusterRecalibrateBottomSheet()
         }
 
 
         // Emergency & Medical Assistance
-        binding.btnEmergencyHospitals.setOnClickListener {
+        binding.tabCockpit.btnEmergencyHospitals.setOnClickListener {
             launchEmergencyHospitals()
         }
-        binding.btnEmergencyAmbulance.setOnClickListener {
+        binding.tabCockpit.btnEmergencyAmbulance.setOnClickListener {
             provideHapticFeedback()
             showEmergencyQuickActionsSheet()
         }
-        binding.layoutEmergencyRiderInfo.setOnClickListener {
+        binding.tabCockpit.layoutEmergencyRiderInfo.setOnClickListener {
             showEmergencyMedicalDialog()
         }
     }
@@ -1467,58 +1467,58 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupSupportAndAccountDialogs() {
         // Service History Dialog (Editable)
-        binding.cardServiceHistory.setOnClickListener {
+        binding.tabSupport.cardServiceHistory.setOnClickListener {
             provideHapticFeedback()
             showServiceHistoryDialog()
         }
-        binding.tvServiceHistoryAction.setOnClickListener {
+        binding.tabSupport.tvServiceHistoryAction.setOnClickListener {
             provideHapticFeedback()
             showServiceHistoryDialog()
         }
-        binding.layoutSupportSpent.setOnClickListener {
+        binding.tabSupport.layoutSupportSpent.setOnClickListener {
             provideHapticFeedback()
             showServiceHistoryDialog()
         }
-        binding.layoutSupportNextService.setOnClickListener {
+        binding.tabSupport.layoutSupportNextService.setOnClickListener {
             provideHapticFeedback()
             showServiceHistoryDialog()
         }
 
         // Roadside Assistance Dialog (24x7)
-        binding.rowRsa.setOnClickListener {
+        binding.tabSupport.rowRsa.setOnClickListener {
             provideHapticFeedback()
             showRsaDialog()
         }
 
         // Vehicle Manual & NS200 Specs
-        binding.rowManual.setOnClickListener {
+        binding.tabSupport.rowManual.setOnClickListener {
             provideHapticFeedback()
             showManualDialog()
         }
 
         // Support Issue Button
-        binding.btnSupportIssue.setOnClickListener {
+        binding.tabSupport.btnSupportIssue.setOnClickListener {
             provideHapticFeedback()
             showSupportIssueDialog()
         }
 
 
         // Digital Glovebox Documents & Uploads
-        binding.rowDocuments.setOnClickListener {
+        binding.tabSettings.rowDocuments.setOnClickListener {
             provideHapticFeedback()
             showDocumentsDialog()
         }
 
         // Edit Motorcycle Info
-        binding.cardMyBike.setOnClickListener {
+        binding.tabSettings.cardMyBike.setOnClickListener {
             provideHapticFeedback()
             showEditBikeInfoDialog()
         }
-        binding.btnEditBikeInfo.setOnClickListener {
+        binding.tabSettings.btnEditBikeInfo.setOnClickListener {
             provideHapticFeedback()
             showEditBikeInfoDialog()
         }
-        binding.btnSetupBikeModel.setOnClickListener {
+        binding.tabSettings.btnSetupBikeModel.setOnClickListener {
             provideHapticFeedback()
             showVehicleSetupBottomSheet()
         }
@@ -1552,48 +1552,48 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Bike Issues Checklist Card
-        binding.cardBikeIssues.setOnClickListener {
+        binding.tabSupport.cardBikeIssues.setOnClickListener {
             provideHapticFeedback()
             showBikeIssuesChecklistDialog()
         }
 
         // Service Target / Milestone Schedule
-        binding.btnSetServiceTarget.setOnClickListener {
+        binding.tabSupport.btnSetServiceTarget.setOnClickListener {
             provideHapticFeedback()
             showServiceTargetDialog()
         }
 
         // Fuel Price Setting Card Row
-        binding.rowFuelPriceSetting.setOnClickListener {
+        binding.tabFuel.rowFuelPriceSetting.setOnClickListener {
             provideHapticFeedback()
             showEditPetrolPriceDialog()
         }
 
         // Edit Rider Profile
-        binding.cardProfile.setOnClickListener {
+        binding.tabSettings.cardProfile.setOnClickListener {
             provideHapticFeedback()
             showEditRiderProfileDialog()
         }
 
         // Data Vault & Phone Migration
-        binding.rowVaultQr.setOnClickListener {
+        binding.tabSettings.rowVaultQr.setOnClickListener {
             provideHapticFeedback()
             showDataVaultBottomSheet(openQrDirectly = true)
         }
-        binding.rowVaultBackup.setOnClickListener {
+        binding.tabSettings.rowVaultBackup.setOnClickListener {
             provideHapticFeedback()
             showDataVaultBottomSheet(openQrDirectly = false)
         }
 
         // Navigation Provider Preference in Account Tab
-        binding.btnNavChooseGmaps.setOnClickListener {
+        binding.tabSettings.btnNavChooseGmaps.setOnClickListener {
             provideHapticFeedback()
             appSettings.preferredNavApp = AppSettings.NAV_APP_GOOGLE_MAPS
             updateNavAppSelectionUi()
             updateQuickNavButtons()
             showFeedback("Default navigation app set to Google Maps")
         }
-        binding.btnNavChooseWaze.setOnClickListener {
+        binding.tabSettings.btnNavChooseWaze.setOnClickListener {
             provideHapticFeedback()
             appSettings.preferredNavApp = AppSettings.NAV_APP_WAZE
             updateNavAppSelectionUi()
@@ -1602,140 +1602,296 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showEditBikeInfoDialog() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 20, 48, 10)
-        }
+    private data class M3FormFieldSpec(
+        val hint: String,
+        val initialText: String,
+        val inputType: Int = android.text.InputType.TYPE_CLASS_TEXT,
+        val minLines: Int = 1
+    )
 
-        val tvInfo = TextView(this).apply {
-            text = "Edit your motorcycle registration and specs:"
+    private data class M3FormSpinnerSpec(
+        val label: String,
+        val options: Array<String>,
+        val selectedValue: String
+    )
+
+    private data class M3InfoActionSpec(
+        val label: String,
+        val isHighlighted: Boolean = false,
+        val onClick: () -> Unit
+    )
+
+    private fun styleM3TextInputLayout(
+        til: com.google.android.material.textfield.TextInputLayout?,
+        et: EditText?
+    ) {
+        if (til == null) return
+        val hintColorList = ColorStateList.valueOf(currentTheme.textSecondaryColor)
+        val strokeColorList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
+            intArrayOf(currentTheme.accentColor, currentTheme.cardBorderColor)
+        )
+        til.setBoxStrokeColorStateList(strokeColorList)
+        til.defaultHintTextColor = hintColorList
+        til.boxBackgroundColor = if (currentTheme.isLight) Color.WHITE else currentTheme.cardColor
+        et?.setTextColor(currentTheme.textPrimaryColor)
+    }
+
+    @SuppressLint("InflateParams")
+    private fun showM3FormBottomSheet(
+        icon: String,
+        title: String,
+        subtitle: String,
+        fields: List<M3FormFieldSpec>,
+        primaryLabel: String = "Save",
+        spinnerSpec: M3FormSpinnerSpec? = null,
+        onSubmit: (values: List<String>, spinnerValue: String?) -> Boolean
+    ) {
+        val dialog = BottomSheetDialog(this, R.style.ObsidianBottomSheetDialog)
+        @Suppress("DEPRECATION")
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        val sheetView = layoutInflater.inflate(R.layout.bottom_sheet_m3_form, null)
+        sheetView.backgroundTintList = ColorStateList.valueOf(currentTheme.backgroundColor)
+        dialog.setContentView(sheetView)
+
+        sheetView.findViewById<TextView>(R.id.tvM3FormIcon)?.apply {
+            text = icon
+            backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
+            setTextColor(currentTheme.accentColor)
+        }
+        sheetView.findViewById<TextView>(R.id.tvM3FormTitle)?.apply {
+            text = title
+            setTextColor(currentTheme.textPrimaryColor)
+        }
+        sheetView.findViewById<TextView>(R.id.tvM3FormSubtitle)?.apply {
+            text = subtitle
             setTextColor(currentTheme.textSecondaryColor)
-            textSize = 12f
-            setPadding(0, 0, 0, 16)
         }
-        layout.addView(tvInfo)
 
-        // Bike Name
-        val tvNameLabel = TextView(this).apply {
-            text = "Motorcycle Name / Nickname:"
-            setTextColor(currentTheme.textPrimaryColor)
-            textSize = 13f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        layout.addView(tvNameLabel)
-
-        val etName = createThemedEditText(hintText = "e.g. Pulsar NS200", initialText = appSettings.bikeName)
-        layout.addView(etName)
-
-        // Registration Number (Plate)
-        val tvRegLabel = TextView(this).apply {
-            text = "\nRegistration Number (Plate):"
-            setTextColor(currentTheme.textPrimaryColor)
-            textSize = 13f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        layout.addView(tvRegLabel)
-
-        val etReg = createThemedEditText(hintText = "e.g. MH02GC2593", initialText = appSettings.bikeRegNumber)
-        layout.addView(etReg)
-
-        // Model / Spec
-        val tvSpecLabel = TextView(this).apply {
-            text = "\nModel & Spec Details:"
-            setTextColor(currentTheme.textPrimaryColor)
-            textSize = 13f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        layout.addView(tvSpecLabel)
-
-        val etSpec = createThemedEditText(hintText = "e.g. BS6 DTS-i 4V Liquid-Cooled", initialText = appSettings.bikeModelSpec)
-        layout.addView(etSpec)
-
-        val scrollView: View = ScrollView(this).apply { addView(layout) }
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Edit Motorcycle Details")
-            .setView(scrollView)
-            .setPositiveButton("Save") { _, _ ->
-                val name = etName.text.toString().trim()
-                val reg = etReg.text.toString().trim()
-                val spec = etSpec.text.toString().trim()
-
-                if (name.isNotBlank()) appSettings.bikeName = name
-                if (reg.isNotBlank()) {
-                    appSettings.bikeRegNumber = reg
-                    appSettings.docRcNumber = reg
-                }
-                if (spec.isNotBlank()) appSettings.bikeModelSpec = spec
-
-                updateBikeInfoDisplay()
-                updateDocumentsSummary()
-                recordSyncTime()
-                showFeedback("Motorcycle details updated!")
+        var selectedSpinnerVal = spinnerSpec?.selectedValue
+        if (spinnerSpec != null) {
+            sheetView.findViewById<LinearLayout>(R.id.llM3FormSpinnerRow)?.visibility = View.VISIBLE
+            sheetView.findViewById<TextView>(R.id.tvM3FormSpinnerLabel)?.apply {
+                text = spinnerSpec.label
+                setTextColor(currentTheme.textSecondaryColor)
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+            sheetView.findViewById<Spinner>(R.id.spM3FormSelect)?.apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, spinnerSpec.options)
+                val idx = spinnerSpec.options.indexOfFirst { it.equals(spinnerSpec.selectedValue, ignoreCase = true) }
+                if (idx >= 0) setSelection(idx)
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        selectedSpinnerVal = spinnerSpec.options[position]
+                    }
+                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+                }
+            }
+        }
+
+        val container = sheetView.findViewById<LinearLayout>(R.id.llM3FormFields)
+        val editTexts = ArrayList<com.google.android.material.textfield.TextInputEditText>(fields.size)
+        val density = resources.displayMetrics.density
+        fields.forEachIndexed { idx, spec ->
+            val til = com.google.android.material.textfield.TextInputLayout(
+                this,
+                null,
+                com.google.android.material.R.attr.textInputOutlinedStyle
+            ).apply {
+                hint = spec.hint
+                val r = 14f * density
+                setBoxCornerRadii(r, r, r, r)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx > 0) topMargin = (10 * density).toInt()
+                }
+            }
+            val et = com.google.android.material.textfield.TextInputEditText(til.context).apply {
+                setText(spec.initialText)
+                inputType = if (spec.minLines > 1) {
+                    spec.inputType or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                } else {
+                    spec.inputType
+                }
+                if (spec.minLines > 1) minLines = spec.minLines
+                textSize = 14f
+            }
+            styleM3TextInputLayout(til, et)
+            til.addView(et)
+            container?.addView(til)
+            editTexts.add(et)
+        }
+
+        sheetView.findViewById<MaterialButton>(R.id.btnM3FormSave)?.apply {
+            text = primaryLabel
+            backgroundTintList = ColorStateList.valueOf(currentTheme.accentColor)
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                val values = editTexts.map { it.text?.toString()?.trim().orEmpty() }
+                if (onSubmit(values, selectedSpinnerVal)) {
+                    provideHapticFeedback()
+                    dialog.dismiss()
+                }
+            }
+        }
+        sheetView.findViewById<MaterialButton>(R.id.btnM3FormCancel)?.apply {
+            setTextColor(currentTheme.textSecondaryColor)
+            setOnClickListener { dialog.dismiss() }
+        }
+        dialog.show()
+    }
+
+    @SuppressLint("InflateParams")
+    private fun showM3InfoBottomSheet(
+        icon: String,
+        title: String,
+        subtitle: String,
+        bodyText: String? = null,
+        actions: List<M3InfoActionSpec> = emptyList(),
+        primaryLabel: String = "Close",
+        onPrimaryClick: (() -> Unit)? = null,
+        secondaryLabel: String? = null,
+        onSecondaryClick: (() -> Unit)? = null
+    ) {
+        val dialog = BottomSheetDialog(this, R.style.ObsidianBottomSheetDialog)
+        val sheetView = layoutInflater.inflate(R.layout.bottom_sheet_m3_info, null)
+        sheetView.backgroundTintList = ColorStateList.valueOf(currentTheme.backgroundColor)
+        dialog.setContentView(sheetView)
+
+        sheetView.findViewById<TextView>(R.id.tvM3InfoIcon)?.apply {
+            text = icon
+            backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
+            setTextColor(currentTheme.accentColor)
+        }
+        sheetView.findViewById<TextView>(R.id.tvM3InfoTitle)?.apply {
+            text = title
+            setTextColor(currentTheme.textPrimaryColor)
+        }
+        sheetView.findViewById<TextView>(R.id.tvM3InfoSubtitle)?.apply {
+            text = subtitle
+            setTextColor(currentTheme.textSecondaryColor)
+        }
+
+        if (!bodyText.isNullOrBlank()) {
+            sheetView.findViewById<MaterialCardView>(R.id.cardM3InfoBody)?.apply {
+                visibility = View.VISIBLE
+                setCardBackgroundColor(currentTheme.cardColor)
+                strokeColor = currentTheme.cardBorderColor
+            }
+            sheetView.findViewById<TextView>(R.id.tvM3InfoBody)?.apply {
+                text = bodyText
+                setTextColor(currentTheme.textSecondaryColor)
+            }
+        }
+
+        val actionsContainer = sheetView.findViewById<LinearLayout>(R.id.llM3InfoActions)
+        val density = resources.displayMetrics.density
+        actions.forEachIndexed { idx, action ->
+            val btn = MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                text = action.label
+                isAllCaps = false
+                textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                textSize = 13f
+                cornerRadius = (14 * density).toInt()
+                backgroundTintList = ColorStateList.valueOf(
+                    if (action.isHighlighted) currentTheme.subtleColor else currentTheme.cardColor
+                )
+                strokeColor = ColorStateList.valueOf(
+                    if (action.isHighlighted) currentTheme.accentColor else currentTheme.cardBorderColor
+                )
+                setTextColor(if (action.isHighlighted) currentTheme.accentColor else currentTheme.textPrimaryColor)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (idx > 0) topMargin = (8 * density).toInt()
+                }
+                setOnClickListener {
+                    provideHapticFeedback()
+                    dialog.dismiss()
+                    action.onClick()
+                }
+            }
+            actionsContainer?.addView(btn)
+        }
+
+        sheetView.findViewById<MaterialButton>(R.id.btnM3InfoPrimary)?.apply {
+            text = primaryLabel
+            backgroundTintList = ColorStateList.valueOf(currentTheme.accentColor)
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                provideHapticFeedback()
+                dialog.dismiss()
+                onPrimaryClick?.invoke()
+            }
+        }
+
+        if (!secondaryLabel.isNullOrBlank() && onSecondaryClick != null) {
+            sheetView.findViewById<MaterialButton>(R.id.btnM3InfoSecondary)?.apply {
+                visibility = View.VISIBLE
+                text = secondaryLabel
+                strokeColor = ColorStateList.valueOf(currentTheme.cardBorderColor)
+                setTextColor(currentTheme.accentColor)
+                setOnClickListener {
+                    provideHapticFeedback()
+                    dialog.dismiss()
+                    onSecondaryClick()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun showEditBikeInfoDialog() {
+        showM3FormBottomSheet(
+            icon = "🏍",
+            title = "Motorcycle Details",
+            subtitle = "Update bike nickname, license plate & specs",
+            fields = listOf(
+                M3FormFieldSpec("Motorcycle Name / Nickname", appSettings.bikeName),
+                M3FormFieldSpec("Registration Number (Plate)", appSettings.bikeRegNumber),
+                M3FormFieldSpec("Model & Spec Details", appSettings.bikeModelSpec)
+            ),
+            primaryLabel = "Save Bike Details"
+        ) { values, _ ->
+            val name = values[0]
+            val reg = values[1]
+            val spec = values[2]
+            if (name.isNotBlank()) appSettings.bikeName = name
+            if (reg.isNotBlank()) {
+                appSettings.bikeRegNumber = reg
+                appSettings.docRcNumber = reg
+            }
+            if (spec.isNotBlank()) appSettings.bikeModelSpec = spec
+            updateBikeInfoDisplay()
+            updateDocumentsSummary()
+            recordSyncTime()
+            showFeedback("Motorcycle details updated!")
+            true
+        }
     }
 
     private fun showEditRiderProfileDialog() {
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 20, 48, 10)
+        showM3FormBottomSheet(
+            icon = "👤",
+            title = "Rider Profile",
+            subtitle = "Personalize rider identity for cluster & SOS alerts",
+            fields = listOf(
+                M3FormFieldSpec("Rider Name", appSettings.riderName),
+                M3FormFieldSpec("Phone Number", appSettings.riderPhone, android.text.InputType.TYPE_CLASS_PHONE)
+            ),
+            primaryLabel = "Save Profile"
+        ) { values, _ ->
+            val name = values[0]
+            val phone = values[1]
+            if (name.isNotBlank()) appSettings.riderName = name
+            if (phone.isNotBlank()) appSettings.riderPhone = phone
+            updateBikeInfoDisplay()
+            recordSyncTime()
+            showFeedback("Profile updated!")
+            true
         }
-
-        val tvInfo = TextView(this).apply {
-            text = "Edit your rider profile name and contact number:"
-            setTextColor(currentTheme.textSecondaryColor)
-            textSize = 12f
-            setPadding(0, 0, 0, 16)
-        }
-        layout.addView(tvInfo)
-
-        val tvNameLabel = TextView(this).apply {
-            text = "Rider Name:"
-            setTextColor(currentTheme.textPrimaryColor)
-            textSize = 13f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        layout.addView(tvNameLabel)
-
-        val etName = createThemedEditText(hintText = "e.g. Alex Rider", initialText = appSettings.riderName)
-        layout.addView(etName)
-
-        val tvPhoneLabel = TextView(this).apply {
-            text = "\nPhone Number:"
-            setTextColor(currentTheme.textPrimaryColor)
-            textSize = 13f
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        layout.addView(tvPhoneLabel)
-
-        val etPhone = createThemedEditText(
-            hintText = "e.g. +91 98765 43210",
-            initialText = appSettings.riderPhone,
-            inputTypeFlags = android.text.InputType.TYPE_CLASS_PHONE
-        )
-        layout.addView(etPhone)
-
-        val scrollView: View = ScrollView(this).apply { addView(layout) }
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Edit Rider Profile")
-            .setView(scrollView)
-            .setPositiveButton("Save") { _, _ ->
-                val name = etName.text.toString().trim()
-                val phone = etPhone.text.toString().trim()
-
-                if (name.isNotBlank()) appSettings.riderName = name
-                if (phone.isNotBlank()) appSettings.riderPhone = phone
-
-                updateBikeInfoDisplay()
-                recordSyncTime()
-                showFeedback("Profile updated!")
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun showServiceHistoryDialog() {
@@ -2654,161 +2810,158 @@ class MainActivity : AppCompatActivity() {
         val country = appSettings.getActiveCountryProfile()
         val entries = linkedMapOf<String, String>()
         if (country.roadsideAssistance.isNotBlank()) {
-            entries[country.roadsideAssistance] = "Roadside Assistance (${country.roadsideAssistance})"
+            entries[country.roadsideAssistance] = "Roadside Assistance • ${country.roadsideAssistance}"
         }
         if (country.ambulanceNumber.isNotBlank()) {
-            entries.putIfAbsent(country.ambulanceNumber, "Ambulance / Medical (${country.ambulanceNumber})")
+            entries.putIfAbsent(country.ambulanceNumber, "Ambulance / Medical • ${country.ambulanceNumber}")
         }
         if (country.policeNumber.isNotBlank()) {
-            entries.putIfAbsent(country.policeNumber, "Police (${country.policeNumber})")
+            entries.putIfAbsent(country.policeNumber, "Police • ${country.policeNumber}")
         }
         if (country.sosNumber.isNotBlank()) {
-            entries.putIfAbsent(country.sosNumber, "${country.name} Emergency SOS (${country.sosNumber})")
+            entries.putIfAbsent(country.sosNumber, "${country.name} Emergency SOS • ${country.sosNumber}")
         }
-        val phones = entries.keys.toList()
-        val options = entries.values.toTypedArray()
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Emergency Roadside Assistance (${country.name})")
-            .setItems(options) { _, which ->
-                provideHapticFeedback()
-                val phone = phones.getOrNull(which) ?: country.sosNumber
-                val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$phone"))
-                try {
-                    startActivity(intent)
-                } catch (_: Exception) {
-                    showFeedback("Could not open dialer for $phone", isAlert = true)
-                }
+        val actions = entries.entries.mapIndexed { idx, (phone, label) ->
+            M3InfoActionSpec(label, isHighlighted = idx == 0) {
+                dialEmergencyNumber(phone)
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+        showM3InfoBottomSheet(
+            icon = "🛠",
+            title = "Roadside Assistance",
+            subtitle = "Quick-dial emergency & RSA services (${country.name} ${country.labelTag})",
+            actions = actions,
+            primaryLabel = "Close"
+        )
     }
 
     private fun showManualDialog() {
         val model = appSettings.getActiveBikeProfile()
         val country = appSettings.getActiveCountryProfile()
         val bikeTitle = VehicleCatalog.getLocalizedBikeName(model, country)
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("$bikeTitle Quick Handbook")
-            .setMessage(
-                "ENGINE & TRANSMISSION:\n" +
+        val body =
+            "ENGINE & TRANSMISSION\n" +
                 "• ${model.engineSpec}\n\n" +
-                "RECOMMENDED COLD TIRE PRESSURES:\n" +
-                "• Front: ${model.coldTireFrontPsiSolo} PSI (Solo) • ${model.coldTireFrontPsiPillion} PSI (Pillion)\n" +
-                "  (Size: ${model.tireFrontSize})\n" +
-                "• Rear: ${model.coldTireRearPsiSolo} PSI (Solo) • ${model.coldTireRearPsiPillion} PSI (Pillion)\n" +
-                "  (Size: ${model.tireRearSize})\n\n" +
-                "FLUID SPECIFICATIONS:\n" +
+                "COLD TIRE PRESSURES\n" +
+                "• Front: ${model.coldTireFrontPsiSolo} PSI (Solo) • ${model.coldTireFrontPsiPillion} PSI (Pillion) — ${model.tireFrontSize}\n" +
+                "• Rear: ${model.coldTireRearPsiSolo} PSI (Solo) • ${model.coldTireRearPsiPillion} PSI (Pillion) — ${model.tireRearSize}\n\n" +
+                "FLUIDS & DRIVETRAIN\n" +
                 "• Engine Oil: ${model.engineOilSpec}\n" +
                 "• Coolant: ${model.coolantSpec}\n" +
-                "• Brake Fluid: DOT 4\n\n" +
-                "DRIVE CHAIN & PLUGS:\n" +
-                "• Free Slack: ${model.chainSlackMm}\n" +
+                "• Brake Fluid: DOT 4\n" +
+                "• Chain Slack: ${model.chainSlackMm}\n" +
                 "• Spark Plugs: ${model.sparkPlugSpec}\n" +
                 "• Fuel Tank: ${model.tankCapacityLiters} L (Reserve: ${model.reserveCapacityLiters} L)\n\n" +
-                "LOCAL EMERGENCY HELPLINES (${country.name} ${country.labelTag}):\n" +
-                "• Primary SOS: ${country.sosNumber}\n" +
-                "• Ambulance: ${country.ambulanceNumber} • Police: ${country.policeNumber}\n" +
-                "• Roadside Assistance: ${country.roadsideAssistance}"
-            )
-            .setPositiveButton("Got It", null)
-            .setNeutralButton("Change Model") { _, _ ->
-                provideHapticFeedback()
-                showVehicleSetupBottomSheet()
-            }
-            .show()
+                "HELPLINES (${country.name} ${country.labelTag})\n" +
+                "• SOS: ${country.sosNumber} • Ambulance: ${country.ambulanceNumber} • RSA: ${country.roadsideAssistance}"
+
+        showM3InfoBottomSheet(
+            icon = "📖",
+            title = bikeTitle,
+            subtitle = "Quick Owner's Handbook & Service Specs",
+            bodyText = body,
+            primaryLabel = "Got It",
+            secondaryLabel = "Change Model",
+            onSecondaryClick = { showVehicleSetupBottomSheet() }
+        )
     }
 
     private fun showSupportIssueDialog() {
-        MaterialAlertDialogBuilder(this)
-            .setTitle("PulsarNav Support & Diagnostic Logs")
-            .setMessage("All Turn-by-Turn GATT packets and Bluetooth logs are stored locally. Would you like to share a diagnostic log or report an issue on GitHub?")
-            .setPositiveButton("Report on GitHub") { _, _ ->
-                provideHapticFeedback()
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Az-har/pulsarnav/issues")))
-            }
-            .setNegativeButton("Close", null)
-            .show()
+        showM3InfoBottomSheet(
+            icon = "🛟",
+            title = "Support & Issue Tracker",
+            subtitle = "PulsarNav • Az-har Edition diagnostics & GitHub issues",
+            bodyText = "BLE, TFT navigation, and telemetry logs are stored locally on your phone with masked PII. You can report an issue on GitHub or open SOS / emergency services.",
+            actions = listOf(
+                M3InfoActionSpec("Report Issue on GitHub (Az-har/pulsarnav)", isHighlighted = true) {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Az-har/pulsarnav/issues")))
+                },
+                M3InfoActionSpec("Open Emergency SOS & ICE SMS") {
+                    showEmergencyQuickActionsSheet()
+                }
+            ),
+            primaryLabel = "Close"
+        )
     }
 
 
     private fun setupFeatureToggles() {
         // Auto-Connect Switch
-        binding.switchAutoConnect.isChecked = bleManager.isAutoConnectEnabled
-        binding.switchAutoConnect.setOnCheckedChangeListener { _, isChecked ->
+        binding.tabSettings.switchAutoConnect.isChecked = bleManager.isAutoConnectEnabled
+        binding.tabSettings.switchAutoConnect.setOnCheckedChangeListener { _, isChecked ->
             bleManager.isAutoConnectEnabled = isChecked
             if (isChecked) {
                 checkAndStartScan(silent = true)
             }
         }
-        binding.rowAutoConnect.setOnClickListener {
+        binding.tabSettings.rowAutoConnect.setOnClickListener {
             provideHapticFeedback()
-            binding.switchAutoConnect.toggle()
+            binding.tabSettings.switchAutoConnect.toggle()
         }
 
         // Two-Wheeler Mode Switch
-        binding.switchTwoWheeler.isChecked = appSettings.isTwoWheelerMode
-        binding.switchTwoWheeler.setOnCheckedChangeListener { _, isChecked ->
+        binding.tabSettings.switchTwoWheeler.isChecked = appSettings.isTwoWheelerMode
+        binding.tabSettings.switchTwoWheeler.setOnCheckedChangeListener { _, isChecked ->
             appSettings.isTwoWheelerMode = isChecked
         }
-        binding.rowTwoWheeler.setOnClickListener {
+        binding.tabSettings.rowTwoWheeler.setOnClickListener {
             provideHapticFeedback()
-            binding.switchTwoWheeler.toggle()
+            binding.tabSettings.switchTwoWheeler.toggle()
         }
 
         // Auto Park Switch
-        binding.switchAutoPark.isChecked = appSettings.isAutoParkEnabled
-        binding.switchAutoPark.setOnCheckedChangeListener { _, isChecked ->
+        binding.tabSettings.switchAutoPark.isChecked = appSettings.isAutoParkEnabled
+        binding.tabSettings.switchAutoPark.setOnCheckedChangeListener { _, isChecked ->
             appSettings.isAutoParkEnabled = isChecked
         }
-        binding.rowAutoPark.setOnClickListener {
+        binding.tabSettings.rowAutoPark.setOnClickListener {
             provideHapticFeedback()
-            binding.switchAutoPark.toggle()
+            binding.tabSettings.switchAutoPark.toggle()
         }
 
         // Ride Tracking Switch
-        binding.switchRideTracking.isChecked = appSettings.isRideTrackingEnabled
-        binding.switchRideTracking.setOnCheckedChangeListener { _, isChecked ->
+        binding.tabSettings.switchRideTracking.isChecked = appSettings.isRideTrackingEnabled
+        binding.tabSettings.switchRideTracking.setOnCheckedChangeListener { _, isChecked ->
             appSettings.isRideTrackingEnabled = isChecked
         }
-        binding.rowRideTracking.setOnClickListener {
+        binding.tabSettings.rowRideTracking.setOnClickListener {
             provideHapticFeedback()
-            binding.switchRideTracking.toggle()
+            binding.tabSettings.switchRideTracking.toggle()
         }
 
         // Media Control Switch
-        binding.switchMediaControl.isChecked = appSettings.isMediaControlEnabled
-        binding.switchMediaControl.setOnCheckedChangeListener { _, isChecked ->
+        binding.tabSettings.switchMediaControl.isChecked = appSettings.isMediaControlEnabled
+        binding.tabSettings.switchMediaControl.setOnCheckedChangeListener { _, isChecked ->
             appSettings.isMediaControlEnabled = isChecked
         }
-        binding.rowMediaControl.setOnClickListener {
+        binding.tabSettings.rowMediaControl.setOnClickListener {
             provideHapticFeedback()
-            binding.switchMediaControl.toggle()
+            binding.tabSettings.switchMediaControl.toggle()
         }
 
         // WhatsApp Alerts Switch
-        binding.switchWhatsAppAlerts.isChecked = appSettings.isWhatsAppAlertsEnabled
-        binding.switchWhatsAppAlerts.setOnCheckedChangeListener { _, isChecked ->
+        binding.tabSettings.switchWhatsAppAlerts.isChecked = appSettings.isWhatsAppAlertsEnabled
+        binding.tabSettings.switchWhatsAppAlerts.setOnCheckedChangeListener { _, isChecked ->
             appSettings.isWhatsAppAlertsEnabled = isChecked
         }
-        binding.rowWhatsAppAlerts.setOnClickListener {
+        binding.tabSettings.rowWhatsAppAlerts.setOnClickListener {
             provideHapticFeedback()
-            binding.switchWhatsAppAlerts.toggle()
+            binding.tabSettings.switchWhatsAppAlerts.toggle()
         }
 
         // Telemetry Switch
-        binding.switchTelemetry.isChecked = appSettings.isTelemetrySyncEnabled
-        binding.switchTelemetry.setOnCheckedChangeListener { _, isChecked ->
+        binding.tabSettings.switchTelemetry.isChecked = appSettings.isTelemetrySyncEnabled
+        binding.tabSettings.switchTelemetry.setOnCheckedChangeListener { _, isChecked ->
             appSettings.isTelemetrySyncEnabled = isChecked
         }
-        binding.rowTelemetry.setOnClickListener {
+        binding.tabSettings.rowTelemetry.setOnClickListener {
             provideHapticFeedback()
-            binding.switchTelemetry.toggle()
+            binding.tabSettings.switchTelemetry.toggle()
         }
 
         // Headunit Cluster Skip Switch
-        binding.switchSkipHeadunitNav.isChecked = appSettings.isSkipClusterNavWhenHeadunit
-        binding.switchSkipHeadunitNav.setOnCheckedChangeListener { _, isChecked ->
+        binding.tabSettings.switchSkipHeadunitNav.isChecked = appSettings.isSkipClusterNavWhenHeadunit
+        binding.tabSettings.switchSkipHeadunitNav.setOnCheckedChangeListener { _, isChecked ->
             provideHapticFeedback()
             appSettings.isSkipClusterNavWhenHeadunit = isChecked
             showFeedback(
@@ -2816,31 +2969,31 @@ class MainActivity : AppCompatActivity() {
                 else "Cluster Nav mirror mode: active (Cluster + Headunit)"
             )
         }
-        binding.rowSkipHeadunitNav.setOnClickListener {
+        binding.tabSettings.rowSkipHeadunitNav.setOnClickListener {
             provideHapticFeedback()
-            binding.switchSkipHeadunitNav.toggle()
+            binding.tabSettings.switchSkipHeadunitNav.toggle()
         }
 
         // Reject-with-SMS Auto-Reply Switch & Template
         updateSmsRejectUi()
-        binding.switchSmsReject.setOnCheckedChangeListener { _, isChecked ->
+        binding.tabSettings.switchSmsReject.setOnCheckedChangeListener { _, isChecked ->
             appSettings.isSmsRejectEnabled = isChecked
             updateSmsRejectUi()
             if (isChecked && ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
                 showFeedback("Grant SEND_SMS permission in Settings to auto-reply from switchgear", isAlert = true)
             }
         }
-        binding.rowSmsReject.setOnClickListener {
+        binding.tabSettings.rowSmsReject.setOnClickListener {
             provideHapticFeedback()
-            binding.switchSmsReject.toggle()
+            binding.tabSettings.switchSmsReject.toggle()
         }
-        binding.btnEditSmsRejectMsg.setOnClickListener {
+        binding.tabSettings.btnEditSmsRejectMsg.setOnClickListener {
             provideHapticFeedback()
             showEditSmsRejectTemplateDialog()
         }
 
         // Cluster Phonebook, Call Log, Dialback & SMS Permissions Row
-        binding.rowTelephonyPermissions.setOnClickListener {
+        binding.tabSettings.rowTelephonyPermissions.setOnClickListener {
             provideHapticFeedback()
             requestTelephonyAndClusterPermissions()
         }
@@ -2855,7 +3008,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun setupThemeSelector() {
-        binding.btnModeDark.setOnClickListener {
+        binding.tabSettings.btnModeDark.setOnClickListener {
             provideHapticFeedback()
             if (!appSettings.isDarkMode) {
                 appSettings.isDarkMode = true
@@ -2866,7 +3019,7 @@ class MainActivity : AppCompatActivity() {
                 showFeedback("Dark mode active")
             }
         }
-        binding.btnModeLight.setOnClickListener {
+        binding.tabSettings.btnModeLight.setOnClickListener {
             provideHapticFeedback()
             if (appSettings.isDarkMode) {
                 appSettings.isDarkMode = false
@@ -2878,59 +3031,59 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.cardThemeWineRed.setOnClickListener {
+        binding.tabSettings.cardThemeWineRed.setOnClickListener {
             provideHapticFeedback()
             applyTheme(AppSettings.THEME_WINE_RED)
             showFeedback("Wine Red theme active")
         }
-        binding.cardThemeAmoled.setOnClickListener {
+        binding.tabSettings.cardThemeAmoled.setOnClickListener {
             provideHapticFeedback()
             applyTheme(AppSettings.THEME_AMOLED)
             showFeedback(if (appSettings.isDarkMode) "AMOLED Pure Black active" else "Pearl Minimal active")
         }
-        binding.cardThemeStealth.setOnClickListener {
+        binding.tabSettings.cardThemeStealth.setOnClickListener {
             provideHapticFeedback()
             applyTheme(AppSettings.THEME_STEALTH)
             showFeedback("Stealth Mono theme active")
         }
-        binding.cardThemeAmber.setOnClickListener {
+        binding.tabSettings.cardThemeAmber.setOnClickListener {
             provideHapticFeedback()
             applyTheme(AppSettings.THEME_AMBER)
             showFeedback("Neon Amber theme active")
         }
-        binding.cardThemeMint.setOnClickListener {
+        binding.tabSettings.cardThemeMint.setOnClickListener {
             provideHapticFeedback()
             applyTheme(AppSettings.THEME_MINT)
             showFeedback("Hyper Mint theme active")
         }
-        binding.cardThemeBlue.setOnClickListener {
+        binding.tabSettings.cardThemeBlue.setOnClickListener {
             provideHapticFeedback()
             applyTheme(AppSettings.THEME_BLUE)
             showFeedback("Liquid Blue theme active")
         }
-        binding.cardThemeCustom.setOnClickListener {
+        binding.tabSettings.cardThemeCustom.setOnClickListener {
             provideHapticFeedback()
             applyTheme(AppSettings.THEME_CUSTOM)
             showFeedback("Custom RGB theme active")
         }
 
         // Initialize SeekBars and Custom RGB values
-        binding.seekRed.progress = appSettings.customAccentRed
-        binding.seekGreen.progress = appSettings.customAccentGreen
-        binding.seekBlue.progress = appSettings.customAccentBlue
-        binding.tvRedValue.text = appSettings.customAccentRed.toString()
-        binding.tvGreenValue.text = appSettings.customAccentGreen.toString()
-        binding.tvBlueValue.text = appSettings.customAccentBlue.toString()
+        binding.tabSettings.seekRed.progress = appSettings.customAccentRed
+        binding.tabSettings.seekGreen.progress = appSettings.customAccentGreen
+        binding.tabSettings.seekBlue.progress = appSettings.customAccentBlue
+        binding.tabSettings.tvRedValue.text = appSettings.customAccentRed.toString()
+        binding.tabSettings.tvGreenValue.text = appSettings.customAccentGreen.toString()
+        binding.tabSettings.tvBlueValue.text = appSettings.customAccentBlue.toString()
         val initialHex = String.format(Locale.US, "#%02X%02X%02X", appSettings.customAccentRed, appSettings.customAccentGreen, appSettings.customAccentBlue)
         isUpdatingHexText = true
         try {
-            binding.etCustomHex.setText(initialHex)
+            binding.tabSettings.etCustomHex.setText(initialHex)
         } finally {
             isUpdatingHexText = false
         }
         val initialCustomColor = appSettings.getCustomAccentColor()
-        binding.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(initialCustomColor)
-        binding.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(initialCustomColor)
+        binding.tabSettings.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(initialCustomColor)
+        binding.tabSettings.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(initialCustomColor)
 
         val commitCustomAccentTheme = { r: Int, g: Int, b: Int ->
             appSettings.setCustomAccentRgb(r, g, b)
@@ -2938,24 +3091,24 @@ class MainActivity : AppCompatActivity() {
         }
 
         val onSeekChanged = { fromUser: Boolean, immediateApply: Boolean ->
-            val r = binding.seekRed.progress
-            val g = binding.seekGreen.progress
-            val b = binding.seekBlue.progress
-            binding.tvRedValue.text = r.toString()
-            binding.tvGreenValue.text = g.toString()
-            binding.tvBlueValue.text = b.toString()
+            val r = binding.tabSettings.seekRed.progress
+            val g = binding.tabSettings.seekGreen.progress
+            val b = binding.tabSettings.seekBlue.progress
+            binding.tabSettings.tvRedValue.text = r.toString()
+            binding.tabSettings.tvGreenValue.text = g.toString()
+            binding.tabSettings.tvBlueValue.text = b.toString()
             val hex = String.format(Locale.US, "#%02X%02X%02X", r, g, b)
-            if (!binding.etCustomHex.isFocused && binding.etCustomHex.text.toString() != hex) {
+            if (!binding.tabSettings.etCustomHex.isFocused && binding.tabSettings.etCustomHex.text.toString() != hex) {
                 isUpdatingHexText = true
                 try {
-                    binding.etCustomHex.setText(hex)
+                    binding.tabSettings.etCustomHex.setText(hex)
                 } finally {
                     isUpdatingHexText = false
                 }
             }
             val color = Color.rgb(r, g, b)
-            binding.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(color)
-            binding.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(color)
+            binding.tabSettings.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(color)
+            binding.tabSettings.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(color)
 
             if (fromUser || appSettings.appTheme == AppSettings.THEME_CUSTOM) {
                 pendingSeekThemeRunnable?.let { mainUiHandler.removeCallbacks(it) }
@@ -2965,7 +3118,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     val runnable = Runnable {
                         pendingSeekThemeRunnable = null
-                        commitCustomAccentTheme(binding.seekRed.progress, binding.seekGreen.progress, binding.seekBlue.progress)
+                        commitCustomAccentTheme(binding.tabSettings.seekRed.progress, binding.tabSettings.seekGreen.progress, binding.tabSettings.seekBlue.progress)
                     }
                     pendingSeekThemeRunnable = runnable
                     mainUiHandler.postDelayed(runnable, 90L)
@@ -2986,20 +3139,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.seekRed.setOnSeekBarChangeListener(seekListener)
-        binding.seekGreen.setOnSeekBarChangeListener(seekListener)
-        binding.seekBlue.setOnSeekBarChangeListener(seekListener)
+        binding.tabSettings.seekRed.setOnSeekBarChangeListener(seekListener)
+        binding.tabSettings.seekGreen.setOnSeekBarChangeListener(seekListener)
+        binding.tabSettings.seekBlue.setOnSeekBarChangeListener(seekListener)
 
         // Palette presets
         val setPreset = { r: Int, g: Int, b: Int, name: String ->
             provideHapticFeedback()
-            binding.seekRed.progress = r
-            binding.seekGreen.progress = g
-            binding.seekBlue.progress = b
+            binding.tabSettings.seekRed.progress = r
+            binding.tabSettings.seekGreen.progress = g
+            binding.tabSettings.seekBlue.progress = b
             val hex = String.format(Locale.US, "#%02X%02X%02X", r, g, b)
             isUpdatingHexText = true
             try {
-                binding.etCustomHex.setText(hex)
+                binding.tabSettings.etCustomHex.setText(hex)
             } finally {
                 isUpdatingHexText = false
             }
@@ -3007,15 +3160,15 @@ class MainActivity : AppCompatActivity() {
             showFeedback("$name applied")
         }
 
-        binding.chipPresetPurple.setOnClickListener { setPreset(130, 143, 255, "Linear Purple") }
-        binding.chipPresetStrava.setOnClickListener { setPreset(252, 76, 2, "Strava Orange") }
-        binding.chipPresetCyan.setOnClickListener { setPreset(6, 182, 212, "Cyber Cyan") }
-        binding.chipPresetPink.setOnClickListener { setPreset(236, 72, 153, "Neon Pink") }
-        binding.chipPresetLime.setOnClickListener { setPreset(132, 204, 22, "Kawasaki Lime") }
+        binding.tabSettings.chipPresetPurple.setOnClickListener { setPreset(130, 143, 255, "Linear Purple") }
+        binding.tabSettings.chipPresetStrava.setOnClickListener { setPreset(252, 76, 2, "Strava Orange") }
+        binding.tabSettings.chipPresetCyan.setOnClickListener { setPreset(6, 182, 212, "Cyber Cyan") }
+        binding.tabSettings.chipPresetPink.setOnClickListener { setPreset(236, 72, 153, "Neon Pink") }
+        binding.tabSettings.chipPresetLime.setOnClickListener { setPreset(132, 204, 22, "Kawasaki Lime") }
 
         // Manual Hex Input Handling
         val parseAndApplyHex = { showFeedbackMessage: Boolean ->
-            val raw = binding.etCustomHex.text.toString().trim()
+            val raw = binding.tabSettings.etCustomHex.text.toString().trim()
             var clean = raw.removePrefix("#").trim()
             if (clean.length == 3) {
                 clean = "${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}"
@@ -3026,24 +3179,24 @@ class MainActivity : AppCompatActivity() {
                     val r = Color.red(color)
                     val g = Color.green(color)
                     val b = Color.blue(color)
-                    binding.seekRed.progress = r
-                    binding.seekGreen.progress = g
-                    binding.seekBlue.progress = b
-                    binding.tvRedValue.text = r.toString()
-                    binding.tvGreenValue.text = g.toString()
-                    binding.tvBlueValue.text = b.toString()
+                    binding.tabSettings.seekRed.progress = r
+                    binding.tabSettings.seekGreen.progress = g
+                    binding.tabSettings.seekBlue.progress = b
+                    binding.tabSettings.tvRedValue.text = r.toString()
+                    binding.tabSettings.tvGreenValue.text = g.toString()
+                    binding.tabSettings.tvBlueValue.text = b.toString()
                     val canonicalHex = String.format(Locale.US, "#%02X%02X%02X", r, g, b)
-                    if (binding.etCustomHex.text.toString() != canonicalHex) {
+                    if (binding.tabSettings.etCustomHex.text.toString() != canonicalHex) {
                         isUpdatingHexText = true
                         try {
-                            binding.etCustomHex.setText(canonicalHex)
-                            binding.etCustomHex.setSelection(canonicalHex.length)
+                            binding.tabSettings.etCustomHex.setText(canonicalHex)
+                            binding.tabSettings.etCustomHex.setSelection(canonicalHex.length)
                         } finally {
                             isUpdatingHexText = false
                         }
                     }
-                    binding.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(color)
-                    binding.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(color)
+                    binding.tabSettings.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(color)
+                    binding.tabSettings.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(color)
 
                     pendingSeekThemeRunnable?.let { mainUiHandler.removeCallbacks(it) }
                     pendingSeekThemeRunnable = null
@@ -3064,12 +3217,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        binding.etCustomHex.addTextChangedListener(object : android.text.TextWatcher {
+        binding.tabSettings.etCustomHex.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: android.text.Editable?) {
                 if (isUpdatingHexText) return
-                if (binding.etCustomHex.isFocused) {
+                if (binding.tabSettings.etCustomHex.isFocused) {
                     val str = s?.toString()?.trim() ?: ""
                     val clean = str.removePrefix("#").trim()
                     if (clean.length == 6) {
@@ -3079,7 +3232,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        binding.etCustomHex.setOnEditorActionListener { v, _, _ ->
+        binding.tabSettings.etCustomHex.setOnEditorActionListener { v, _, _ ->
             provideHapticFeedback()
             val ok = parseAndApplyHex(true)
             if (ok) {
@@ -3090,13 +3243,13 @@ class MainActivity : AppCompatActivity() {
             ok
         }
 
-        binding.btnApplyHex.setOnClickListener {
+        binding.tabSettings.btnApplyHex.setOnClickListener {
             provideHapticFeedback()
             val ok = parseAndApplyHex(true)
             if (ok) {
                 val imm = getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-                imm?.hideSoftInputFromWindow(binding.etCustomHex.windowToken, 0)
-                binding.etCustomHex.clearFocus()
+                imm?.hideSoftInputFromWindow(binding.tabSettings.etCustomHex.windowToken, 0)
+                binding.tabSettings.etCustomHex.clearFocus()
             }
         }
     }
@@ -3121,55 +3274,55 @@ class MainActivity : AppCompatActivity() {
         binding.rootLayout.setBackgroundColor(theme.backgroundColor)
         binding.layoutTopBar.setBackgroundColor(theme.surfaceColor)
         binding.layoutContentFrame.setBackgroundColor(theme.backgroundColor)
-        binding.scrollCockpit.setBackgroundColor(theme.backgroundColor)
-        binding.scrollFuel.setBackgroundColor(theme.backgroundColor)
-        binding.scrollSupport.setBackgroundColor(theme.backgroundColor)
-        binding.scrollSettings.setBackgroundColor(theme.backgroundColor)
+        binding.tabCockpit.root.setBackgroundColor(theme.backgroundColor)
+        binding.tabFuel.root.setBackgroundColor(theme.backgroundColor)
+        binding.tabSupport.root.setBackgroundColor(theme.backgroundColor)
+        binding.tabSettings.root.setBackgroundColor(theme.backgroundColor)
         binding.viewTopDivider.setBackgroundColor(theme.cardBorderColor)
         binding.rootLayout.findViewWithTag<View>("bottom_divider")?.setBackgroundColor(theme.cardBorderColor)
         binding.tvTopBarTitle.setTextColor(theme.textPrimaryColor)
 
         // Appearance Mode Buttons
         if (theme.isLight) {
-            binding.btnModeLight.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-            binding.btnModeLight.strokeColor = ColorStateList.valueOf(theme.accentColor)
-            binding.btnModeLight.setTextColor(theme.accentColor)
-            binding.btnModeLight.strokeWidth = dpToPx(2)
+            binding.tabSettings.btnModeLight.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+            binding.tabSettings.btnModeLight.strokeColor = ColorStateList.valueOf(theme.accentColor)
+            binding.tabSettings.btnModeLight.setTextColor(theme.accentColor)
+            binding.tabSettings.btnModeLight.strokeWidth = dpToPx(2)
 
-            binding.btnModeDark.backgroundTintList = ColorStateList.valueOf(theme.cardColor)
-            binding.btnModeDark.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
-            binding.btnModeDark.setTextColor(theme.textSecondaryColor)
-            binding.btnModeDark.strokeWidth = dpToPx(1)
+            binding.tabSettings.btnModeDark.backgroundTintList = ColorStateList.valueOf(theme.cardColor)
+            binding.tabSettings.btnModeDark.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+            binding.tabSettings.btnModeDark.setTextColor(theme.textSecondaryColor)
+            binding.tabSettings.btnModeDark.strokeWidth = dpToPx(1)
         } else {
-            binding.btnModeDark.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-            binding.btnModeDark.strokeColor = ColorStateList.valueOf(theme.accentColor)
-            binding.btnModeDark.setTextColor(theme.accentColor)
-            binding.btnModeDark.strokeWidth = dpToPx(2)
+            binding.tabSettings.btnModeDark.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+            binding.tabSettings.btnModeDark.strokeColor = ColorStateList.valueOf(theme.accentColor)
+            binding.tabSettings.btnModeDark.setTextColor(theme.accentColor)
+            binding.tabSettings.btnModeDark.strokeWidth = dpToPx(2)
 
-            binding.btnModeLight.backgroundTintList = ColorStateList.valueOf(theme.cardColor)
-            binding.btnModeLight.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
-            binding.btnModeLight.setTextColor(theme.textSecondaryColor)
-            binding.btnModeLight.strokeWidth = dpToPx(1)
+            binding.tabSettings.btnModeLight.backgroundTintList = ColorStateList.valueOf(theme.cardColor)
+            binding.tabSettings.btnModeLight.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+            binding.tabSettings.btnModeLight.setTextColor(theme.textSecondaryColor)
+            binding.tabSettings.btnModeLight.strokeWidth = dpToPx(1)
         }
 
         // Themed Icons across all Tabs
         val allThemedIcons = listOf(
-            binding.ivIconHome,
-            binding.ivIconWork,
-            binding.ivFuelHeaderIcon,
-            binding.ivRsaIcon,
-            binding.ivManualIcon,
-            binding.ivIssuesIcon,
-            binding.ivProfileAvatar,
-            binding.ivMyBikeIcon,
-            binding.ivGloveboxIcon,
-            binding.ivVaultQrIcon,
-            binding.ivVaultBackupIcon,
-            binding.ivNavAppPrefIcon,
-            binding.ivInterceptorIcon,
-            binding.ivBatteryOptIcon,
-            binding.ivSmsRejectIcon,
-            binding.ivTelephonyPermsIcon
+            binding.tabCockpit.ivIconHome,
+            binding.tabCockpit.ivIconWork,
+            binding.tabFuel.ivFuelHeaderIcon,
+            binding.tabSupport.ivRsaIcon,
+            binding.tabSupport.ivManualIcon,
+            binding.tabSupport.ivIssuesIcon,
+            binding.tabSettings.ivProfileAvatar,
+            binding.tabSettings.ivMyBikeIcon,
+            binding.tabSettings.ivGloveboxIcon,
+            binding.tabSettings.ivVaultQrIcon,
+            binding.tabSettings.ivVaultBackupIcon,
+            binding.tabSettings.ivNavAppPrefIcon,
+            binding.tabSettings.ivInterceptorIcon,
+            binding.tabSettings.ivBatteryOptIcon,
+            binding.tabSettings.ivSmsRejectIcon,
+            binding.tabSettings.ivTelephonyPermsIcon
         )
         for (icon in allThemedIcons) {
             icon.imageTintList = ColorStateList.valueOf(theme.accentColor)
@@ -3177,34 +3330,34 @@ class MainActivity : AppCompatActivity() {
 
         // 3. Content Cards across all Tabs
         val contentCards = listOf(
-            binding.cardHeroRange,
-            binding.cardConnection,
-            binding.cardTftWifiMirror,
-            binding.cardEmergencyHome,
-            binding.cardQuickHome,
-            binding.cardQuickWork,
-            binding.cardNearbyPumps,
-            binding.cardAddFuel,
-            binding.cardFuelBreakdown,
-            binding.cardFuelLog,
-            binding.cardServiceHistory,
-            binding.cardChainLube,
-            binding.cardService,
-            binding.cardSupportOptions,
-            binding.cardBikeIssues,
-            binding.cardProfile,
-            binding.cardMyBike,
-            binding.cardOwnership,
-            binding.cardDataVault,
-            binding.cardNavPreference,
-            binding.cardHudMirror,
-            binding.cardCallerId,
-            binding.labsTftDebug.cardTftScreenDebugger,
-            binding.labsTftDebug.cardDebugLogConsole,
-            binding.cardToggles,
-            binding.cardQuickDestinations,
-            binding.cardAboutLegal,
-            binding.cardCustomRgb
+            binding.tabCockpit.cardHeroRange,
+            binding.tabCockpit.cardConnection,
+            binding.tabCockpit.cardTftWifiMirror,
+            binding.tabCockpit.cardEmergencyHome,
+            binding.tabCockpit.cardQuickHome,
+            binding.tabCockpit.cardQuickWork,
+            binding.tabFuel.cardNearbyPumps,
+            binding.tabFuel.cardAddFuel,
+            binding.tabFuel.cardFuelBreakdown,
+            binding.tabFuel.cardFuelLog,
+            binding.tabSupport.cardServiceHistory,
+            binding.tabSupport.cardChainLube,
+            binding.tabSupport.cardService,
+            binding.tabSupport.cardSupportOptions,
+            binding.tabSupport.cardBikeIssues,
+            binding.tabSettings.cardProfile,
+            binding.tabSettings.cardMyBike,
+            binding.tabSettings.cardOwnership,
+            binding.tabSettings.cardDataVault,
+            binding.tabSettings.cardNavPreference,
+            binding.tabSettings.cardHudMirror,
+            binding.tabSettings.cardCallerId,
+            binding.tabSettings.labsTftDebug.cardTftScreenDebugger,
+            binding.tabSettings.labsTftDebug.cardDebugLogConsole,
+            binding.tabSettings.cardToggles,
+            binding.tabSettings.cardQuickDestinations,
+            binding.tabSettings.cardAboutLegal,
+            binding.tabSettings.cardCustomRgb
         )
         for (card in contentCards) {
             card.setCardBackgroundColor(theme.cardColor)
@@ -3213,22 +3366,22 @@ class MainActivity : AppCompatActivity() {
 
         // 4. Theme Selection Cards
         val themeCards = listOf(
-            binding.cardThemeWineRed to (themeKey == AppSettings.THEME_WINE_RED),
-            binding.cardThemeAmoled to (themeKey == AppSettings.THEME_AMOLED),
-            binding.cardThemeStealth to (themeKey == AppSettings.THEME_STEALTH),
-            binding.cardThemeAmber to (themeKey == AppSettings.THEME_AMBER),
-            binding.cardThemeMint to (themeKey == AppSettings.THEME_MINT),
-            binding.cardThemeBlue to (themeKey == AppSettings.THEME_BLUE),
-            binding.cardThemeCustom to (themeKey == AppSettings.THEME_CUSTOM)
+            binding.tabSettings.cardThemeWineRed to (themeKey == AppSettings.THEME_WINE_RED),
+            binding.tabSettings.cardThemeAmoled to (themeKey == AppSettings.THEME_AMOLED),
+            binding.tabSettings.cardThemeStealth to (themeKey == AppSettings.THEME_STEALTH),
+            binding.tabSettings.cardThemeAmber to (themeKey == AppSettings.THEME_AMBER),
+            binding.tabSettings.cardThemeMint to (themeKey == AppSettings.THEME_MINT),
+            binding.tabSettings.cardThemeBlue to (themeKey == AppSettings.THEME_BLUE),
+            binding.tabSettings.cardThemeCustom to (themeKey == AppSettings.THEME_CUSTOM)
         )
         for ((card, isSelected) in themeCards) {
             card.setCardBackgroundColor(theme.cardColor)
             card.strokeColor = if (isSelected) theme.accentColor else theme.cardBorderColor
             card.strokeWidth = if (isSelected) dpToPx(2) else dpToPx(1)
         }
-        binding.tvThemeAmoledTitle.text = if (theme.isLight) "Pearl Minimal" else "AMOLED Black"
-        binding.viewThemeAmoledDot.backgroundTintList = null
-        binding.viewThemeAmoledDot.background = GradientDrawable().apply {
+        binding.tabSettings.tvThemeAmoledTitle.text = if (theme.isLight) "Pearl Minimal" else "AMOLED Black"
+        binding.tabSettings.viewThemeAmoledDot.backgroundTintList = null
+        binding.tabSettings.viewThemeAmoledDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setColor(if (theme.isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#000000"))
             setStroke(
@@ -3239,64 +3392,64 @@ class MainActivity : AppCompatActivity() {
 
         // Custom RGB Swatches & Highlight
         val customColor = appSettings.getCustomAccentColor()
-        binding.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(customColor)
-        binding.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(customColor)
-        binding.etCustomHex.background = createThemedInputDrawable()
-        binding.etCustomHex.setTextColor(theme.textPrimaryColor)
-        binding.etCustomHex.setHintTextColor(theme.textTertiaryColor)
-        if (!binding.etCustomHex.isFocused) {
+        binding.tabSettings.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(customColor)
+        binding.tabSettings.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(customColor)
+        binding.tabSettings.etCustomHex.background = createThemedInputDrawable()
+        binding.tabSettings.etCustomHex.setTextColor(theme.textPrimaryColor)
+        binding.tabSettings.etCustomHex.setHintTextColor(theme.textTertiaryColor)
+        if (!binding.tabSettings.etCustomHex.isFocused) {
             val hex = String.format(Locale.US, "#%02X%02X%02X", appSettings.customAccentRed, appSettings.customAccentGreen, appSettings.customAccentBlue)
-            if (binding.etCustomHex.text.toString() != hex) {
+            if (binding.tabSettings.etCustomHex.text.toString() != hex) {
                 isUpdatingHexText = true
                 try {
-                    binding.etCustomHex.setText(hex)
+                    binding.tabSettings.etCustomHex.setText(hex)
                 } finally {
                     isUpdatingHexText = false
                 }
             }
         }
-        binding.btnApplyHex.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
-        binding.btnApplyHex.setTextColor(theme.onPrimaryColor)
+        binding.tabSettings.btnApplyHex.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
+        binding.tabSettings.btnApplyHex.setTextColor(theme.onPrimaryColor)
 
         if (themeKey == AppSettings.THEME_CUSTOM) {
-            binding.cardCustomRgb.strokeColor = theme.accentColor
-            binding.cardCustomRgb.strokeWidth = dpToPx(2)
+            binding.tabSettings.cardCustomRgb.strokeColor = theme.accentColor
+            binding.tabSettings.cardCustomRgb.strokeWidth = dpToPx(2)
         } else {
-            binding.cardCustomRgb.strokeColor = theme.cardBorderColor
-            binding.cardCustomRgb.strokeWidth = dpToPx(1)
+            binding.tabSettings.cardCustomRgb.strokeColor = theme.cardBorderColor
+            binding.tabSettings.cardCustomRgb.strokeWidth = dpToPx(1)
         }
 
         // Quick Palette Chips in Custom Theme Card (adaptive for dark & light modes)
         if (theme.isLight) {
-            binding.chipPresetPurple.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#EEF2FF"))
-            binding.chipPresetPurple.setTextColor(Color.parseColor("#4F46E5"))
+            binding.tabSettings.chipPresetPurple.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#EEF2FF"))
+            binding.tabSettings.chipPresetPurple.setTextColor(Color.parseColor("#4F46E5"))
 
-            binding.chipPresetStrava.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FFF7ED"))
-            binding.chipPresetStrava.setTextColor(Color.parseColor("#EA580C"))
+            binding.tabSettings.chipPresetStrava.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FFF7ED"))
+            binding.tabSettings.chipPresetStrava.setTextColor(Color.parseColor("#EA580C"))
 
-            binding.chipPresetCyan.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#ECFEFF"))
-            binding.chipPresetCyan.setTextColor(Color.parseColor("#0891B2"))
+            binding.tabSettings.chipPresetCyan.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#ECFEFF"))
+            binding.tabSettings.chipPresetCyan.setTextColor(Color.parseColor("#0891B2"))
 
-            binding.chipPresetPink.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FDF2F8"))
-            binding.chipPresetPink.setTextColor(Color.parseColor("#DB2777"))
+            binding.tabSettings.chipPresetPink.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FDF2F8"))
+            binding.tabSettings.chipPresetPink.setTextColor(Color.parseColor("#DB2777"))
 
-            binding.chipPresetLime.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#F7FEE7"))
-            binding.chipPresetLime.setTextColor(Color.parseColor("#4D7C0F"))
+            binding.tabSettings.chipPresetLime.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#F7FEE7"))
+            binding.tabSettings.chipPresetLime.setTextColor(Color.parseColor("#4D7C0F"))
         } else {
-            binding.chipPresetPurple.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#242138"))
-            binding.chipPresetPurple.setTextColor(Color.parseColor("#828FFF"))
+            binding.tabSettings.chipPresetPurple.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#242138"))
+            binding.tabSettings.chipPresetPurple.setTextColor(Color.parseColor("#828FFF"))
 
-            binding.chipPresetStrava.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#331A12"))
-            binding.chipPresetStrava.setTextColor(Color.parseColor("#FC4C02"))
+            binding.tabSettings.chipPresetStrava.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#331A12"))
+            binding.tabSettings.chipPresetStrava.setTextColor(Color.parseColor("#FC4C02"))
 
-            binding.chipPresetCyan.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#122A36"))
-            binding.chipPresetCyan.setTextColor(Color.parseColor("#06B6D4"))
+            binding.tabSettings.chipPresetCyan.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#122A36"))
+            binding.tabSettings.chipPresetCyan.setTextColor(Color.parseColor("#06B6D4"))
 
-            binding.chipPresetPink.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#361525"))
-            binding.chipPresetPink.setTextColor(Color.parseColor("#EC4899"))
+            binding.tabSettings.chipPresetPink.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#361525"))
+            binding.tabSettings.chipPresetPink.setTextColor(Color.parseColor("#EC4899"))
 
-            binding.chipPresetLime.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#243312"))
-            binding.chipPresetLime.setTextColor(Color.parseColor("#84CC16"))
+            binding.tabSettings.chipPresetLime.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#243312"))
+            binding.tabSettings.chipPresetLime.setTextColor(Color.parseColor("#84CC16"))
         }
 
         // 5. Cockpit Elements
@@ -3304,18 +3457,18 @@ class MainActivity : AppCompatActivity() {
         binding.btnTopSos.strokeColor = ColorStateList.valueOf(theme.borderColor)
         binding.btnTopSos.setTextColor(theme.accentColor)
 
-        binding.tvProjectedRange.setTextColor(theme.accentColor)
-        binding.tvDteSubtext.setTextColor(theme.accentColor)
-        binding.btnRecalibrateCluster.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnRecalibrateCluster.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnRecalibrateCluster.setTextColor(theme.accentColor)
-        binding.progressFuelLevel.setIndicatorColor(theme.primaryColor)
-        binding.progressFuelLevel.trackColor = theme.cardBorderColor
+        binding.tabCockpit.tvProjectedRange.setTextColor(theme.accentColor)
+        binding.tabCockpit.tvDteSubtext.setTextColor(theme.accentColor)
+        binding.tabCockpit.btnRecalibrateCluster.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabCockpit.btnRecalibrateCluster.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabCockpit.btnRecalibrateCluster.setTextColor(theme.accentColor)
+        binding.tabCockpit.progressFuelLevel.setIndicatorColor(theme.primaryColor)
+        binding.tabCockpit.progressFuelLevel.trackColor = theme.cardBorderColor
 
-        binding.tvQuickHomeTitle.setTextColor(theme.accentColor)
-        binding.tvQuickWorkTitle.setTextColor(theme.accentColor)
-        binding.cardQuickHome.strokeColor = theme.borderColor
-        binding.cardQuickWork.strokeColor = theme.borderColor
+        binding.tabCockpit.tvQuickHomeTitle.setTextColor(theme.accentColor)
+        binding.tabCockpit.tvQuickWorkTitle.setTextColor(theme.accentColor)
+        binding.tabCockpit.cardQuickHome.strokeColor = theme.borderColor
+        binding.tabCockpit.cardQuickWork.strokeColor = theme.borderColor
 
         val searchBg = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
@@ -3323,115 +3476,115 @@ class MainActivity : AppCompatActivity() {
             setColor(if (theme.isLight) Color.parseColor("#FFFFFF") else Color.parseColor("#222128"))
             setStroke(dpToPx(1), theme.cardBorderColor)
         }
-        binding.layoutSearchBar.background = searchBg
-        binding.tvConnectionStatus.setTextColor(theme.textPrimaryColor)
-        binding.tvSubStatus.setTextColor(theme.textSecondaryColor)
+        binding.tabCockpit.layoutSearchBar.background = searchBg
+        binding.tabCockpit.tvConnectionStatus.setTextColor(theme.textPrimaryColor)
+        binding.tabCockpit.tvSubStatus.setTextColor(theme.textSecondaryColor)
 
-        binding.layoutManeuverIcon.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.tvManeuverIcon.setTextColor(theme.accentColor)
-        binding.tvDistance.setTextColor(theme.accentColor)
-        binding.tvMapsTbtFixLink.setTextColor(theme.accentColor)
-        binding.tvEtaBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.tvEtaBadge.setTextColor(theme.accentColor)
+        binding.tabSettings.layoutManeuverIcon.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabSettings.tvManeuverIcon.setTextColor(theme.accentColor)
+        binding.tabSettings.tvDistance.setTextColor(theme.accentColor)
+        binding.tabSettings.tvMapsTbtFixLink.setTextColor(theme.accentColor)
+        binding.tabSettings.tvEtaBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabSettings.tvEtaBadge.setTextColor(theme.accentColor)
 
         // Active TFT Live Navigation Dashboard Card
-        binding.cardActiveTftNavigation.setCardBackgroundColor(theme.cardColor)
-        binding.cardActiveTftNavigation.strokeColor = theme.primaryColor
-        binding.tvActiveNavNextTurn.setTextColor(theme.textPrimaryColor)
-        binding.tvActiveNavTripSummary.setTextColor(theme.textSecondaryColor)
-        binding.tvActiveNavStatusBadge.setTextColor(theme.accentColor)
-        binding.tvActiveNavStatusBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnActiveNavReroute.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
-        binding.btnActiveNavReroute.setTextColor(theme.textSecondaryColor)
-        binding.btnActiveNavStop.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnActiveNavStop.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnActiveNavStop.setTextColor(theme.accentColor)
+        binding.tabCockpit.cardActiveTftNavigation.setCardBackgroundColor(theme.cardColor)
+        binding.tabCockpit.cardActiveTftNavigation.strokeColor = theme.primaryColor
+        binding.tabCockpit.tvActiveNavNextTurn.setTextColor(theme.textPrimaryColor)
+        binding.tabCockpit.tvActiveNavTripSummary.setTextColor(theme.textSecondaryColor)
+        binding.tabCockpit.tvActiveNavStatusBadge.setTextColor(theme.accentColor)
+        binding.tabCockpit.tvActiveNavStatusBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabCockpit.btnActiveNavReroute.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+        binding.tabCockpit.btnActiveNavReroute.setTextColor(theme.textSecondaryColor)
+        binding.tabCockpit.btnActiveNavStop.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabCockpit.btnActiveNavStop.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabCockpit.btnActiveNavStop.setTextColor(theme.accentColor)
 
         // Emergency Assistance Card
-        binding.tvEmergencyBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.tvEmergencyBadge.setTextColor(theme.accentColor)
-        binding.btnEmergencyHospitals.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnEmergencyAmbulance.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnEmergencyAmbulance.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnEmergencyAmbulance.setTextColor(theme.accentColor)
-        binding.tvBloodGroupBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.tvBloodGroupBadge.setTextColor(theme.accentColor)
-        binding.tvEditMedicalLink.setTextColor(theme.accentColor)
+        binding.tabCockpit.tvEmergencyBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabCockpit.tvEmergencyBadge.setTextColor(theme.accentColor)
+        binding.tabCockpit.btnEmergencyHospitals.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabCockpit.btnEmergencyAmbulance.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabCockpit.btnEmergencyAmbulance.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabCockpit.btnEmergencyAmbulance.setTextColor(theme.accentColor)
+        binding.tabCockpit.tvBloodGroupBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabCockpit.tvBloodGroupBadge.setTextColor(theme.accentColor)
+        binding.tabCockpit.tvEditMedicalLink.setTextColor(theme.accentColor)
 
-        binding.btnEnableNotificationAccess.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
-        binding.btnEnableNotificationAccess.setTextColor(theme.onPrimaryColor)
-        binding.cardNotificationPermissionBanner.strokeColor = theme.cardBorderColor
+        binding.tabCockpit.btnEnableNotificationAccess.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
+        binding.tabCockpit.btnEnableNotificationAccess.setTextColor(theme.onPrimaryColor)
+        binding.tabCockpit.cardNotificationPermissionBanner.strokeColor = theme.cardBorderColor
 
-        binding.btnFindPumps.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
-        binding.btnFindPumps.setTextColor(theme.onPrimaryColor)
-        binding.tvNearbyPumpsSubtext.setTextColor(theme.accentColor)
-        binding.tvTankSpecs.setTextColor(theme.textPrimaryColor)
+        binding.tabFuel.btnFindPumps.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
+        binding.tabFuel.btnFindPumps.setTextColor(theme.onPrimaryColor)
+        binding.tabFuel.tvNearbyPumpsSubtext.setTextColor(theme.accentColor)
+        binding.tabFuel.tvTankSpecs.setTextColor(theme.textPrimaryColor)
 
         if (bleManager.connectionState.value !is BleConnectionState.Connected) {
-            binding.btnScan.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
-            binding.btnScan.setTextColor(theme.onPrimaryColor)
+            binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
+            binding.tabCockpit.btnScan.setTextColor(theme.onPrimaryColor)
         } else {
-            binding.btnScan.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-            binding.btnScan.setTextColor(theme.accentColor)
+            binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+            binding.tabCockpit.btnScan.setTextColor(theme.accentColor)
         }
 
-        binding.btnConfigureTftWifi.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnConfigureTftWifi.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnConfigureTftWifi.setTextColor(theme.accentColor)
+        binding.tabCockpit.btnConfigureTftWifi.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabCockpit.btnConfigureTftWifi.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabCockpit.btnConfigureTftWifi.setTextColor(theme.accentColor)
         refreshPrimaryModeButtons(theme)
 
         // Status Banners
-        binding.tvMediaBanner.setTextColor(theme.accentColor)
-        binding.tvCallerStatus.setTextColor(theme.accentColor)
-        binding.tvWhatsAppAlertBanner.setTextColor(theme.accentColor)
-        binding.tvClusterActionStatus.setTextColor(theme.accentColor)
+        binding.tabSettings.tvMediaBanner.setTextColor(theme.accentColor)
+        binding.tabSettings.tvCallerStatus.setTextColor(theme.accentColor)
+        binding.tabSettings.tvWhatsAppAlertBanner.setTextColor(theme.accentColor)
+        binding.tabSettings.tvClusterActionStatus.setTextColor(theme.accentColor)
 
         // Streamlined Metrics
-        binding.tvHomeOdometer.setTextColor(theme.accentColor)
-        binding.tvHomeMileage.setTextColor(theme.accentColor)
-        binding.tvAccountOdometer.setTextColor(theme.accentColor)
-        binding.btnEditOdo.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnEditOdo.setTextColor(theme.accentColor)
-        binding.btnEditOdo.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabCockpit.tvHomeOdometer.setTextColor(theme.accentColor)
+        binding.tabCockpit.tvHomeMileage.setTextColor(theme.accentColor)
+        binding.tabSettings.tvAccountOdometer.setTextColor(theme.accentColor)
+        binding.tabSettings.btnEditOdo.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabSettings.btnEditOdo.setTextColor(theme.accentColor)
+        binding.tabSettings.btnEditOdo.strokeColor = ColorStateList.valueOf(theme.borderColor)
 
         // Support Tab
-        binding.tvServiceHistoryAction.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.tvServiceHistoryAction.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.tvServiceHistoryAction.setTextColor(theme.accentColor)
-        binding.tvSupportTotalInvested.setTextColor(theme.accentColor)
-        binding.tvSupportServiceRemaining.setTextColor(theme.accentColor)
-        binding.progressSupportService.setIndicatorColor(theme.primaryColor)
-        binding.progressSupportService.trackColor = theme.cardBorderColor
-        binding.tvIssuesAction.setTextColor(theme.accentColor)
-        binding.tvServiceRemaining.setTextColor(theme.accentColor)
-        binding.progressService.setIndicatorColor(theme.primaryColor)
-        binding.progressService.trackColor = theme.cardBorderColor
-        binding.btnMarkServiced.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnMarkServiced.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnMarkServiced.setTextColor(theme.accentColor)
+        binding.tabSupport.tvServiceHistoryAction.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabSupport.tvServiceHistoryAction.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabSupport.tvServiceHistoryAction.setTextColor(theme.accentColor)
+        binding.tabSupport.tvSupportTotalInvested.setTextColor(theme.accentColor)
+        binding.tabSupport.tvSupportServiceRemaining.setTextColor(theme.accentColor)
+        binding.tabSupport.progressSupportService.setIndicatorColor(theme.primaryColor)
+        binding.tabSupport.progressSupportService.trackColor = theme.cardBorderColor
+        binding.tabSupport.tvIssuesAction.setTextColor(theme.accentColor)
+        binding.tabSupport.tvServiceRemaining.setTextColor(theme.accentColor)
+        binding.tabSupport.progressService.setIndicatorColor(theme.primaryColor)
+        binding.tabSupport.progressService.trackColor = theme.cardBorderColor
+        binding.tabSupport.btnMarkServiced.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabSupport.btnMarkServiced.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabSupport.btnMarkServiced.setTextColor(theme.accentColor)
 
-        binding.btnSetServiceTarget.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnSetServiceTarget.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnSetServiceTarget.setTextColor(theme.accentColor)
+        binding.tabSupport.btnSetServiceTarget.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabSupport.btnSetServiceTarget.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabSupport.btnSetServiceTarget.setTextColor(theme.accentColor)
 
-        binding.tvChainRemaining.setTextColor(theme.accentColor)
-        binding.progressChain.setIndicatorColor(theme.primaryColor)
-        binding.progressChain.trackColor = theme.cardBorderColor
+        binding.tabSupport.tvChainRemaining.setTextColor(theme.accentColor)
+        binding.tabSupport.progressChain.setIndicatorColor(theme.primaryColor)
+        binding.tabSupport.progressChain.trackColor = theme.cardBorderColor
 
-        binding.btnMarkChainLubed.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnMarkChainLubed.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnMarkChainLubed.setTextColor(theme.accentColor)
+        binding.tabSupport.btnMarkChainLubed.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabSupport.btnMarkChainLubed.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabSupport.btnMarkChainLubed.setTextColor(theme.accentColor)
 
         // Fuel Tab
-        binding.btnFuelAction.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnFuelAction.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnFuelAction.setTextColor(theme.accentColor)
-        binding.btnAddFuel.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnAddFuel.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnAddFuel.setTextColor(theme.accentColor)
-        binding.tvTotalInvestment.setTextColor(theme.accentColor)
-        binding.progressFuelInvestment.setIndicatorColor(theme.primaryColor)
-        binding.progressFuelInvestment.trackColor = theme.cardBorderColor
+        binding.tabFuel.btnFuelAction.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabFuel.btnFuelAction.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabFuel.btnFuelAction.setTextColor(theme.accentColor)
+        binding.tabFuel.btnAddFuel.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabFuel.btnAddFuel.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabFuel.btnAddFuel.setTextColor(theme.accentColor)
+        binding.tabFuel.tvTotalInvestment.setTextColor(theme.accentColor)
+        binding.tabFuel.progressFuelInvestment.setIndicatorColor(theme.primaryColor)
+        binding.tabFuel.progressFuelInvestment.trackColor = theme.cardBorderColor
 
         val fuelPriceBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
@@ -3439,25 +3592,25 @@ class MainActivity : AppCompatActivity() {
             setColor(if (theme.isLight) Color.parseColor("#F1F3F7") else Color.parseColor("#1C1B20"))
             setStroke(dpToPx(1), theme.cardBorderColor)
         }
-        binding.rowFuelPriceSetting.background = fuelPriceBg
-        binding.tvFuelPriceTitle.setTextColor(theme.textPrimaryColor)
-        binding.tvFuelPriceCountrySubtitle.setTextColor(theme.textSecondaryColor)
-        binding.tvEditFuelPriceAction.setTextColor(theme.accentColor)
+        binding.tabFuel.rowFuelPriceSetting.background = fuelPriceBg
+        binding.tabFuel.tvFuelPriceTitle.setTextColor(theme.textPrimaryColor)
+        binding.tabFuel.tvFuelPriceCountrySubtitle.setTextColor(theme.textSecondaryColor)
+        binding.tabFuel.tvEditFuelPriceAction.setTextColor(theme.accentColor)
 
         // Account Tab
-        binding.ivProfileAvatar.imageTintList = ColorStateList.valueOf(theme.accentColor)
-        binding.btnEditBikeInfo.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnEditBikeInfo.setTextColor(theme.accentColor)
-        binding.btnSetupBikeModel.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnSetupBikeModel.setTextColor(theme.accentColor)
-        binding.tvDocumentsBadge.setTextColor(theme.accentColor)
-        binding.tvVaultQrAction.setTextColor(theme.accentColor)
-        binding.tvVaultBackupAction.setTextColor(theme.accentColor)
+        binding.tabSettings.ivProfileAvatar.imageTintList = ColorStateList.valueOf(theme.accentColor)
+        binding.tabSettings.btnEditBikeInfo.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabSettings.btnEditBikeInfo.setTextColor(theme.accentColor)
+        binding.tabSettings.btnSetupBikeModel.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabSettings.btnSetupBikeModel.setTextColor(theme.accentColor)
+        binding.tabSettings.tvDocumentsBadge.setTextColor(theme.accentColor)
+        binding.tabSettings.tvVaultQrAction.setTextColor(theme.accentColor)
+        binding.tabSettings.tvVaultBackupAction.setTextColor(theme.accentColor)
         val compactOutlinedBtns = listOf(
-            binding.btnConfigHome,
-            binding.btnConfigWork,
-            binding.btnConfigFavPlace,
-            binding.btnEditSmsRejectMsg
+            binding.tabSettings.btnConfigHome,
+            binding.tabSettings.btnConfigWork,
+            binding.tabSettings.btnConfigFavPlace,
+            binding.tabSettings.btnEditSmsRejectMsg
         )
         for (btn in compactOutlinedBtns) {
             btn.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
@@ -3484,73 +3637,73 @@ class MainActivity : AppCompatActivity() {
         val innerBoxFill = theme.surfaceColor
         val innerBoxStroke = theme.cardBorderColor
         listOf(
-            binding.tvPacketHex,
-            binding.tvPacketDecoded,
-            binding.tvWhatsAppAlertBanner,
-            binding.tvClusterActionStatus,
-            binding.layoutEmergencyRiderInfo,
-            binding.labsTftDebug.tvBleDiagBanner,
-            binding.labsTftDebug.tvTftDbgTouchInfo,
-            binding.labsTftDebug.scrollDebugLogs
+            binding.tabSettings.tvPacketHex,
+            binding.tabSettings.tvPacketDecoded,
+            binding.tabSettings.tvWhatsAppAlertBanner,
+            binding.tabSettings.tvClusterActionStatus,
+            binding.tabCockpit.layoutEmergencyRiderInfo,
+            binding.tabSettings.labsTftDebug.tvBleDiagBanner,
+            binding.tabSettings.labsTftDebug.tvTftDbgTouchInfo,
+            binding.tabSettings.labsTftDebug.scrollDebugLogs
         ).forEach { applyRoundedSurfaceBox(it, innerBoxFill, innerBoxStroke, 12f) }
         (binding.viewTopConnectionDot.parent as? View)?.let { pill ->
             applyRoundedSurfaceBox(pill, theme.cardColor, theme.cardBorderColor, 100f)
         }
-        binding.cardConnection.findViewWithTag<View>("connection_icon_badge")?.let { badge ->
+        binding.tabCockpit.cardConnection.findViewWithTag<View>("connection_icon_badge")?.let { badge ->
             applyRoundedSurfaceBox(badge, theme.subtleColor, theme.borderColor, 12f)
         }
-        binding.cardConnection.findViewWithTag<ImageView>("connection_icon_img")?.imageTintList =
+        binding.tabCockpit.cardConnection.findViewWithTag<ImageView>("connection_icon_img")?.imageTintList =
             ColorStateList.valueOf(theme.accentColor)
 
-        binding.tvPacketHex.setTextColor(theme.textSecondaryColor)
-        binding.tvPacketDecoded.setTextColor(theme.textSecondaryColor)
-        binding.labsTftDebug.tvBleDiagBanner.setTextColor(theme.textPrimaryColor)
-        binding.labsTftDebug.tvTftDbgTouchInfo.setTextColor(theme.textSecondaryColor)
-        binding.labsTftDebug.tvTftDbgMetrics.setTextColor(theme.textSecondaryColor)
-        binding.labsTftDebug.tvDebugLogStats.setTextColor(theme.textSecondaryColor)
-        binding.labsTftDebug.tvDebugLogOutput.setTextColor(theme.textSecondaryColor)
-        applyRoundedSurfaceBox(binding.tvMissedCallBadge, theme.subtleColor, theme.borderColor, 16f)
-        binding.tvMissedCallBadge.setTextColor(theme.accentColor)
-        applyRoundedSurfaceBox(binding.labsTftDebug.tvTftDbgStatus, theme.subtleColor, theme.borderColor, 16f)
-        if (binding.labsTftDebug.tvTftDbgStatus.text == "IDLE") {
-            binding.labsTftDebug.tvTftDbgStatus.setTextColor(theme.textSecondaryColor)
+        binding.tabSettings.tvPacketHex.setTextColor(theme.textSecondaryColor)
+        binding.tabSettings.tvPacketDecoded.setTextColor(theme.textSecondaryColor)
+        binding.tabSettings.labsTftDebug.tvBleDiagBanner.setTextColor(theme.textPrimaryColor)
+        binding.tabSettings.labsTftDebug.tvTftDbgTouchInfo.setTextColor(theme.textSecondaryColor)
+        binding.tabSettings.labsTftDebug.tvTftDbgMetrics.setTextColor(theme.textSecondaryColor)
+        binding.tabSettings.labsTftDebug.tvDebugLogStats.setTextColor(theme.textSecondaryColor)
+        binding.tabSettings.labsTftDebug.tvDebugLogOutput.setTextColor(theme.textSecondaryColor)
+        applyRoundedSurfaceBox(binding.tabSettings.tvMissedCallBadge, theme.subtleColor, theme.borderColor, 16f)
+        binding.tabSettings.tvMissedCallBadge.setTextColor(theme.accentColor)
+        applyRoundedSurfaceBox(binding.tabSettings.labsTftDebug.tvTftDbgStatus, theme.subtleColor, theme.borderColor, 16f)
+        if (binding.tabSettings.labsTftDebug.tvTftDbgStatus.text == "IDLE") {
+            binding.tabSettings.labsTftDebug.tvTftDbgStatus.setTextColor(theme.textSecondaryColor)
         }
 
         val testButtons = listOf(
-            binding.btnTestLeft, binding.btnTestStraight, binding.btnTestRight, binding.btnTestRoundabout,
-            binding.btnSimulateCall, binding.btnSimulateWhatsApp, binding.btnSimulateSms, binding.btnSimulateMissedCall,
-            binding.btnSyncPhonebookCalls, binding.btnGrantTelephonyPerms,
-            binding.labsTftDebug.btnTftDbgFullscreen, binding.labsTftDebug.btnTftDbgNavV2Test,
-            binding.labsTftDebug.btnTftDbgRecenter, binding.labsTftDebug.btnTftDbgDaylight,
-            binding.labsTftDebug.btnTftDbgMotion, binding.labsTftDebug.btnTftDbgHitboxes,
-            binding.labsTftDebug.btnLogPauseResume, binding.labsTftDebug.btnLogCopy,
-            binding.labsTftDebug.btnLogShare, binding.labsTftDebug.btnLogClear
+            binding.tabSettings.btnTestLeft, binding.tabSettings.btnTestStraight, binding.tabSettings.btnTestRight, binding.tabSettings.btnTestRoundabout,
+            binding.tabSettings.btnSimulateCall, binding.tabSettings.btnSimulateWhatsApp, binding.tabSettings.btnSimulateSms, binding.tabSettings.btnSimulateMissedCall,
+            binding.tabSettings.btnSyncPhonebookCalls, binding.tabSettings.btnGrantTelephonyPerms,
+            binding.tabSettings.labsTftDebug.btnTftDbgFullscreen, binding.tabSettings.labsTftDebug.btnTftDbgNavV2Test,
+            binding.tabSettings.labsTftDebug.btnTftDbgRecenter, binding.tabSettings.labsTftDebug.btnTftDbgDaylight,
+            binding.tabSettings.labsTftDebug.btnTftDbgMotion, binding.tabSettings.labsTftDebug.btnTftDbgHitboxes,
+            binding.tabSettings.labsTftDebug.btnLogPauseResume, binding.tabSettings.labsTftDebug.btnLogCopy,
+            binding.tabSettings.labsTftDebug.btnLogShare, binding.tabSettings.labsTftDebug.btnLogClear
         )
         for (btn in testButtons) {
             btn.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
             btn.strokeColor = ColorStateList.valueOf(theme.borderColor)
             btn.setTextColor(theme.accentColor)
         }
-        binding.labsTftDebug.pbTftJpegBudget.progressTintList = ColorStateList.valueOf(theme.primaryColor)
-        binding.labsTftDebug.btnTftDbgTogglePreview.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
-        binding.labsTftDebug.btnTftDbgTogglePreview.setTextColor(theme.onPrimaryColor)
+        binding.tabSettings.labsTftDebug.pbTftJpegBudget.progressTintList = ColorStateList.valueOf(theme.primaryColor)
+        binding.tabSettings.labsTftDebug.btnTftDbgTogglePreview.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
+        binding.tabSettings.labsTftDebug.btnTftDbgTogglePreview.setTextColor(theme.onPrimaryColor)
         updateDebugFilterChipsUi()
-        binding.btnStopSimulation.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnStopSimulation.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnStopSimulation.setTextColor(theme.textSecondaryColor)
+        binding.tabSettings.btnStopSimulation.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabSettings.btnStopSimulation.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabSettings.btnStopSimulation.setTextColor(theme.textSecondaryColor)
         updateSimulationUiState(bleManager.isSimulationRunning.value, bleManager.currentActiveManeuver.value)
 
         // Switches
         val switches = listOf(
-            binding.switchAutoConnect,
-            binding.switchTwoWheeler,
-            binding.switchAutoPark,
-            binding.switchRideTracking,
-            binding.switchMediaControl,
-            binding.switchWhatsAppAlerts,
-            binding.switchTelemetry,
-            binding.switchSkipHeadunitNav,
-            binding.switchSmsReject
+            binding.tabSettings.switchAutoConnect,
+            binding.tabSettings.switchTwoWheeler,
+            binding.tabSettings.switchAutoPark,
+            binding.tabSettings.switchRideTracking,
+            binding.tabSettings.switchMediaControl,
+            binding.tabSettings.switchWhatsAppAlerts,
+            binding.tabSettings.switchTelemetry,
+            binding.tabSettings.switchSkipHeadunitNav,
+            binding.tabSettings.switchSmsReject
         )
         val switchStates = arrayOf(
             intArrayOf(android.R.attr.state_checked),
@@ -3588,7 +3741,7 @@ class MainActivity : AppCompatActivity() {
         binding.bottomNav.itemTextColor = navColorList
 
         // Dynamic Lists (defer off-screen Fuel list inflation until tab becomes visible)
-        if (binding.scrollFuel.visibility == View.VISIBLE) {
+        if (binding.tabFuel.root.visibility == View.VISIBLE) {
             fuelListThemeDirty = false
             try {
                 updateFuelList(fuelLogManager.entries.value)
@@ -3658,37 +3811,37 @@ class MainActivity : AppCompatActivity() {
     private fun setupQuickNav() {
         updateQuickNavButtons()
 
-        binding.cardQuickHome.setOnClickListener {
+        binding.tabCockpit.cardQuickHome.setOnClickListener {
             provideHapticFeedback()
             navigateToSavedQuickTarget(appSettings.homeAddress, appSettings.homeLat, appSettings.homeLng, "Home")
         }
-        binding.cardQuickHome.setOnLongClickListener {
+        binding.tabCockpit.cardQuickHome.setOnLongClickListener {
             provideHapticFeedback()
             showSetAddressDialog("Home", 0)
             true
         }
 
-        binding.cardQuickWork.setOnClickListener {
+        binding.tabCockpit.cardQuickWork.setOnClickListener {
             provideHapticFeedback()
             navigateToSavedQuickTarget(appSettings.workAddress, appSettings.workLat, appSettings.workLng, "Work")
         }
-        binding.cardQuickWork.setOnLongClickListener {
+        binding.tabCockpit.cardQuickWork.setOnLongClickListener {
             provideHapticFeedback()
             showSetAddressDialog("Work", 1)
             true
         }
 
-        binding.btnConfigHome.setOnClickListener {
+        binding.tabSettings.btnConfigHome.setOnClickListener {
             provideHapticFeedback()
             showSetAddressDialog("Home", 0)
         }
 
-        binding.btnConfigWork.setOnClickListener {
+        binding.tabSettings.btnConfigWork.setOnClickListener {
             provideHapticFeedback()
             showSetAddressDialog("Work", 1)
         }
 
-        binding.btnConfigFavPlace.setOnClickListener {
+        binding.tabSettings.btnConfigFavPlace.setOnClickListener {
             provideHapticFeedback()
             showSetAddressDialog("Favorite", 2)
         }
@@ -3697,23 +3850,23 @@ class MainActivity : AppCompatActivity() {
     private fun updateNavAppSelectionUi() {
         val isWaze = appSettings.preferredNavApp == AppSettings.NAV_APP_WAZE
         if (isWaze) {
-            binding.tvNavAppCurrentStatus.text = "Currently: Waze (Turn-by-turn routing active)"
-            binding.btnNavChooseWaze.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
-            binding.btnNavChooseWaze.setTextColor(currentTheme.accentColor)
-            binding.btnNavChooseWaze.strokeColor = ColorStateList.valueOf(currentTheme.borderColor)
+            binding.tabSettings.tvNavAppCurrentStatus.text = "Currently: Waze (Turn-by-turn routing active)"
+            binding.tabSettings.btnNavChooseWaze.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
+            binding.tabSettings.btnNavChooseWaze.setTextColor(currentTheme.accentColor)
+            binding.tabSettings.btnNavChooseWaze.strokeColor = ColorStateList.valueOf(currentTheme.borderColor)
 
-            binding.btnNavChooseGmaps.backgroundTintList = ColorStateList.valueOf(currentTheme.cardColor)
-            binding.btnNavChooseGmaps.setTextColor(currentTheme.textSecondaryColor)
-            binding.btnNavChooseGmaps.strokeColor = ColorStateList.valueOf(currentTheme.cardBorderColor)
+            binding.tabSettings.btnNavChooseGmaps.backgroundTintList = ColorStateList.valueOf(currentTheme.cardColor)
+            binding.tabSettings.btnNavChooseGmaps.setTextColor(currentTheme.textSecondaryColor)
+            binding.tabSettings.btnNavChooseGmaps.strokeColor = ColorStateList.valueOf(currentTheme.cardBorderColor)
         } else {
-            binding.tvNavAppCurrentStatus.text = "Currently: Google Maps (Two-Wheeler routing active)"
-            binding.btnNavChooseGmaps.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
-            binding.btnNavChooseGmaps.setTextColor(currentTheme.accentColor)
-            binding.btnNavChooseGmaps.strokeColor = ColorStateList.valueOf(currentTheme.borderColor)
+            binding.tabSettings.tvNavAppCurrentStatus.text = "Currently: Google Maps (Two-Wheeler routing active)"
+            binding.tabSettings.btnNavChooseGmaps.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
+            binding.tabSettings.btnNavChooseGmaps.setTextColor(currentTheme.accentColor)
+            binding.tabSettings.btnNavChooseGmaps.strokeColor = ColorStateList.valueOf(currentTheme.borderColor)
 
-            binding.btnNavChooseWaze.backgroundTintList = ColorStateList.valueOf(currentTheme.cardColor)
-            binding.btnNavChooseWaze.setTextColor(currentTheme.textSecondaryColor)
-            binding.btnNavChooseWaze.strokeColor = ColorStateList.valueOf(currentTheme.cardBorderColor)
+            binding.tabSettings.btnNavChooseWaze.backgroundTintList = ColorStateList.valueOf(currentTheme.cardColor)
+            binding.tabSettings.btnNavChooseWaze.setTextColor(currentTheme.textSecondaryColor)
+            binding.tabSettings.btnNavChooseWaze.strokeColor = ColorStateList.valueOf(currentTheme.cardBorderColor)
         }
     }
 
@@ -3724,16 +3877,16 @@ class MainActivity : AppCompatActivity() {
         val defaultHomeLabel = if (isWaze) "Waze Saved Home" else "Google Maps Saved Home"
         val defaultWorkLabel = if (isWaze) "Waze Saved Work" else "Google Maps Saved Work"
 
-        binding.tvQuickHomeTitle.text = "Home"
-        binding.tvQuickWorkTitle.text = "Work"
+        binding.tabCockpit.tvQuickHomeTitle.text = "Home"
+        binding.tabCockpit.tvQuickWorkTitle.text = "Work"
 
         val displayHome = if (home.isNotBlank() && !home.equals("Home", ignoreCase = true)) home else defaultHomeLabel
         val displayWork = if (work.isNotBlank() && !work.equals("Work", ignoreCase = true)) work else defaultWorkLabel
         val fav = appSettings.favPlaceAddress.trim()
         val displayFav = fav.ifBlank { "Not configured (optional 3rd cluster favorite)" }
-        binding.tvSettingsHome.text = "Home: $displayHome"
-        binding.tvSettingsWork.text = "Work: $displayWork"
-        binding.tvSettingsFavPlace.text = "Favorite: $displayFav"
+        binding.tabSettings.tvSettingsHome.text = "Home: $displayHome"
+        binding.tabSettings.tvSettingsWork.text = "Work: $displayWork"
+        binding.tabSettings.tvSettingsFavPlace.text = "Favorite: $displayFav"
     }
 
     private fun provideHapticFeedback() {
@@ -4371,15 +4524,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshAllUiAfterVaultImport() {
-        binding.switchAutoConnect.isChecked = appSettings.isAutoConnectEnabled
-        binding.switchTwoWheeler.isChecked = appSettings.isTwoWheelerMode
-        binding.switchAutoPark.isChecked = appSettings.isAutoParkEnabled
-        binding.switchRideTracking.isChecked = appSettings.isRideTrackingEnabled
-        binding.switchMediaControl.isChecked = appSettings.isMediaControlEnabled
-        binding.switchWhatsAppAlerts.isChecked = appSettings.isWhatsAppAlertsEnabled
-        binding.switchTelemetry.isChecked = appSettings.isTelemetrySyncEnabled
-        binding.switchSkipHeadunitNav.isChecked = appSettings.isSkipClusterNavWhenHeadunit
-        binding.switchSmsReject.isChecked = appSettings.isSmsRejectEnabled
+        binding.tabSettings.switchAutoConnect.isChecked = appSettings.isAutoConnectEnabled
+        binding.tabSettings.switchTwoWheeler.isChecked = appSettings.isTwoWheelerMode
+        binding.tabSettings.switchAutoPark.isChecked = appSettings.isAutoParkEnabled
+        binding.tabSettings.switchRideTracking.isChecked = appSettings.isRideTrackingEnabled
+        binding.tabSettings.switchMediaControl.isChecked = appSettings.isMediaControlEnabled
+        binding.tabSettings.switchWhatsAppAlerts.isChecked = appSettings.isWhatsAppAlertsEnabled
+        binding.tabSettings.switchTelemetry.isChecked = appSettings.isTelemetrySyncEnabled
+        binding.tabSettings.switchSkipHeadunitNav.isChecked = appSettings.isSkipClusterNavWhenHeadunit
+        binding.tabSettings.switchSmsReject.isChecked = appSettings.isSmsRejectEnabled
         updateFuelPriceUi()
         updateBikeInfoDisplay()
         updateDocumentsSummary()
@@ -4427,13 +4580,13 @@ class MainActivity : AppCompatActivity() {
     private fun updateNotificationAccessUi() {
         val granted = isNotificationAccessGranted()
         val diag = GoogleMapsNotificationListener.diagnostics.value
-        binding.cardNotificationPermissionBanner.visibility = if (granted) View.GONE else View.VISIBLE
-        binding.tvNotificationAccessStatus.text = when {
+        binding.tabCockpit.cardNotificationPermissionBanner.visibility = if (granted) View.GONE else View.VISIBLE
+        binding.tabSettings.tvNotificationAccessStatus.text = when {
             !granted -> "Action Required (Tap to Enable)"
             diag.mapsActiveInShade -> "Active • Live Maps notification detected"
             else -> "Listener ON • Tap for Maps channel & TBT fix"
         }
-        binding.tvNotificationAccessStatus.setTextColor(
+        binding.tabSettings.tvNotificationAccessStatus.setTextColor(
             ContextCompat.getColor(this, if (granted) R.color.mint_accent else R.color.amber_accent)
         )
     }
@@ -4466,12 +4619,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateBatteryOptimizationUi() {
         val isUnrestricted = isBatteryOptimizationIgnored()
-        binding.tvBatteryOptimizationStatus.text = if (isUnrestricted) {
+        binding.tabSettings.tvBatteryOptimizationStatus.text = if (isUnrestricted) {
             "Unrestricted (Protected in background)"
         } else {
             "Optimized (Tap to allow unrestricted background)"
         }
-        binding.tvBatteryOptimizationStatus.setTextColor(
+        binding.tabSettings.tvBatteryOptimizationStatus.setTextColor(
             ContextCompat.getColor(
                 this,
                 if (isUnrestricted) R.color.mint_accent else R.color.amber_accent
@@ -4731,18 +4884,9 @@ class MainActivity : AppCompatActivity() {
             ).show()
         }
 
-        val hintColorList = ColorStateList.valueOf(currentTheme.textSecondaryColor)
-        val strokeColorList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()),
-            intArrayOf(currentTheme.accentColor, currentTheme.cardBorderColor)
-        )
-        listOfNotNull(tilRate, tilCost, tilLiters, tilOdo).forEach { til ->
-            til.setBoxStrokeColorStateList(strokeColorList)
-            til.defaultHintTextColor = hintColorList
-            til.boxBackgroundColor = if (currentTheme.isLight) Color.WHITE else currentTheme.cardColor
-        }
-        listOfNotNull(etRate, etCost, etLiters, etOdo).forEach { et ->
-            et.setTextColor(currentTheme.textPrimaryColor)
+        listOfNotNull(tilRate, tilCost, tilLiters, tilOdo).forEachIndexed { i, til ->
+            val et = listOfNotNull(etRate, etCost, etLiters, etOdo).getOrNull(i)
+            styleM3TextInputLayout(til, et)
         }
         tilRate?.hint = "Local Petrol Rate ($currSymbol / L)"
         tilCost?.hint = "Total Paid ($currSymbol)"
@@ -4787,7 +4931,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         // Initial field values
-        var isSyncing = true
+        var isSyncing: Boolean
         val initialRate = defaultRate.coerceAtLeast(1.0)
         val initialCost = existingEntry?.totalCostInr ?: 500.0
         val initialLiters = existingEntry?.liters ?: FuelEconomyCalculator.litersFromCost(initialCost, initialRate)
@@ -5003,38 +5147,40 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateFuelPriceUi() {
         val currSymbol = appSettings.currentCurrencySymbol
-        binding.tvFuelPriceTitle.text = String.format(Locale.US, "Fuel Price: %s%.2f / L", currSymbol, appSettings.petrolPricePerLiter)
-        binding.tvFuelPriceCountrySubtitle.text = "Tap to update default ${appSettings.currentCurrencyCode} rate"
-        binding.tvFuelPriceTitle.setTextColor(currentTheme.textPrimaryColor)
-        binding.tvFuelPriceCountrySubtitle.setTextColor(currentTheme.textSecondaryColor)
-        binding.tvEditFuelPriceAction.setTextColor(currentTheme.accentColor)
+        binding.tabFuel.tvFuelPriceTitle.text = String.format(Locale.US, "Fuel Price: %s%.2f / L", currSymbol, appSettings.petrolPricePerLiter)
+        binding.tabFuel.tvFuelPriceCountrySubtitle.text = "Tap to update default ${appSettings.currentCurrencyCode} rate"
+        binding.tabFuel.tvFuelPriceTitle.setTextColor(currentTheme.textPrimaryColor)
+        binding.tabFuel.tvFuelPriceCountrySubtitle.setTextColor(currentTheme.textSecondaryColor)
+        binding.tabFuel.tvEditFuelPriceAction.setTextColor(currentTheme.accentColor)
     }
 
     private fun showEditPetrolPriceDialog() {
         val currSymbol = appSettings.currentCurrencySymbol
-        val input = createThemedEditText(
-            hintText = "Price in $currSymbol",
-            initialText = formatDecimal(appSettings.petrolPricePerLiter, 2),
-            inputTypeFlags = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-        )
-        val container = FrameLayout(this).apply {
-            setPadding(50, 30, 50, 10)
-            addView(input)
-        }
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Set Local Fuel Price ($currSymbol / Litre)")
-            .setView(container)
-            .setPositiveButton("Save") { _, _ ->
-                val p = parseDecimal(input.text)
-                if (p != null && p > 0.0) {
-                    appSettings.petrolPricePerLiter = p
-                    updateFuelPriceUi()
-                    updateHeroRangeDisplay()
-                    showFeedback("Fuel price set to $currSymbol${formatDecimal(p, 2)}/L")
-                }
+        showM3FormBottomSheet(
+            icon = "⛽",
+            title = "Local Petrol Rate",
+            subtitle = "Used for live Cost ↔ Litres conversion (${appSettings.currentCurrencyCode} / Litre)",
+            fields = listOf(
+                M3FormFieldSpec(
+                    hint = "Price in $currSymbol / Litre",
+                    initialText = formatDecimal(appSettings.petrolPricePerLiter, 2),
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                )
+            ),
+            primaryLabel = "Save Rate"
+        ) { values, _ ->
+            val p = parseDecimal(values.firstOrNull())
+            if (p != null && p > 0.0) {
+                appSettings.petrolPricePerLiter = p
+                updateFuelPriceUi()
+                updateHeroRangeDisplay()
+                showFeedback("Fuel price set to $currSymbol${formatDecimal(p, 2)}/L")
+                true
+            } else {
+                showFeedback("Enter a valid fuel price above 0", isAlert = true)
+                false
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     private fun isWifiEnabled(): Boolean {
@@ -5302,22 +5448,22 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (selectedMode == AppSettings.NAV_MODE_BLUETOOTH) {
-            stylePrimary(binding.btnModeBluetoothMap)
+            stylePrimary(binding.tabCockpit.btnModeBluetoothMap)
         } else {
-            styleSecondary(binding.btnModeBluetoothMap, subtleHighlight = false)
+            styleSecondary(binding.tabCockpit.btnModeBluetoothMap, subtleHighlight = false)
         }
 
         // 2) TFT Mapping stays prominent when default/active; subtle border when temporarily switched
         if (selectedMode == AppSettings.NAV_MODE_TFT_MAP) {
-            stylePrimary(binding.btnToggleTftHudMirror)
+            stylePrimary(binding.tabCockpit.btnToggleTftHudMirror)
         } else {
-            styleSecondary(binding.btnToggleTftHudMirror, subtleHighlight = true)
+            styleSecondary(binding.tabCockpit.btnToggleTftHudMirror, subtleHighlight = true)
         }
 
         if (selectedMode == AppSettings.NAV_MODE_SCREEN_MIRROR) {
-            stylePrimary(binding.btnCastLiveScreen)
+            stylePrimary(binding.tabCockpit.btnCastLiveScreen)
         } else {
-            styleSecondary(binding.btnCastLiveScreen, subtleHighlight = false)
+            styleSecondary(binding.tabCockpit.btnCastLiveScreen, subtleHighlight = false)
         }
     }
 
@@ -5409,19 +5555,19 @@ class MainActivity : AppCompatActivity() {
     private fun updateTelephonyPermissionsUi() {
         val missing = getMissingTelephonyPermissions()
         if (missing.isEmpty()) {
-            binding.tvTelephonyPermsStatus.text = "All Granted (Favs, Recents, Dialback, SMS, POI GPS)"
-            binding.tvTelephonyPermsStatus.setTextColor(ContextCompat.getColor(this, R.color.mint_accent))
+            binding.tabSettings.tvTelephonyPermsStatus.text = "All Granted (Favs, Recents, Dialback, SMS, POI GPS)"
+            binding.tabSettings.tvTelephonyPermsStatus.setTextColor(ContextCompat.getColor(this, R.color.mint_accent))
         } else {
             val shortNames = missing.joinToString(", ") { it.substringAfterLast('.') }
-            binding.tvTelephonyPermsStatus.text = "Tap to grant: $shortNames"
-            binding.tvTelephonyPermsStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
+            binding.tabSettings.tvTelephonyPermsStatus.text = "Tap to grant: $shortNames"
+            binding.tabSettings.tvTelephonyPermsStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
         }
     }
 
     private fun updateSmsRejectUi() {
-        binding.switchSmsReject.isChecked = appSettings.isSmsRejectEnabled
+        binding.tabSettings.switchSmsReject.isChecked = appSettings.isSmsRejectEnabled
         val msg = appSettings.smsRejectMessage.trim().ifBlank { com.pulsarnav.app.data.AppSettings.DEFAULT_REJECT_SMS_TEMPLATE }
-        binding.tvSmsRejectSummary.text = if (appSettings.isSmsRejectEnabled) {
+        binding.tabSettings.tvSmsRejectSummary.text = if (appSettings.isSmsRejectEnabled) {
             "Reply: \"$msg\""
         } else {
             "Off (Template: \"$msg\")"
@@ -5430,30 +5576,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun showEditSmsRejectTemplateDialog() {
         val currentMsg = appSettings.smsRejectMessage.trim().ifBlank { com.pulsarnav.app.data.AppSettings.DEFAULT_REJECT_SMS_TEMPLATE }
-        val input = createThemedEditText(
-            hintText = "SMS reply when rejecting call on switchgear",
-            initialText = currentMsg
-        )
-        val container = FrameLayout(this).apply {
-            setPadding(50, 30, 50, 10)
-            addView(input)
-        }
-        MaterialAlertDialogBuilder(this, R.style.ObsidianAlertDialog)
-            .setTitle("Call Reject Auto-Reply SMS")
-            .setMessage("Sent when Reject with SMS is triggered on your Bajaj TFT cluster switchgear (up to 160 chars).")
-            .setView(container)
-            .setPositiveButton("Save") { _, _ ->
-                val text = input.text.toString().trim()
-                if (text.isNotEmpty()) {
-                    appSettings.smsRejectMessage = text.take(160)
-                    updateSmsRejectUi()
-                    showFeedback("Reject-with-SMS template saved")
-                } else {
-                    showFeedback("Template cannot be empty", isAlert = true)
-                }
+        showM3FormBottomSheet(
+            icon = "💬",
+            title = "Call Reject Auto-Reply",
+            subtitle = "Sent when rejecting an incoming call from cluster switchgear (max 160 chars)",
+            fields = listOf(
+                M3FormFieldSpec(
+                    hint = "Auto-reply SMS template",
+                    initialText = currentMsg,
+                    minLines = 2
+                )
+            ),
+            primaryLabel = "Save Template"
+        ) { values, _ ->
+            val text = values.firstOrNull().orEmpty()
+            if (text.isNotEmpty()) {
+                appSettings.smsRejectMessage = text.take(160)
+                updateSmsRejectUi()
+                showFeedback("Reject-with-SMS template saved")
+                true
+            } else {
+                showFeedback("Template cannot be empty", isAlert = true)
+                false
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     private fun updateHardwareReadinessUi() {
@@ -5478,28 +5624,28 @@ class MainActivity : AppCompatActivity() {
         if (!isConnected) {
             when {
                 !hasPerms -> {
-                    binding.tvSubStatus.text = "Permissions needed: Tap PERMS NEEDED above"
-                    binding.tvSubStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
+                    binding.tabCockpit.tvSubStatus.text = "Permissions needed: Tap PERMS NEEDED above"
+                    binding.tabCockpit.tvSubStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
                 }
                 !isBtOn && isGpsRequiredForBle && !isGpsOn -> {
-                    binding.tvSubStatus.text = "Turn ON Bluetooth & GPS in Quick Settings"
-                    binding.tvSubStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
+                    binding.tabCockpit.tvSubStatus.text = "Turn ON Bluetooth & GPS in Quick Settings"
+                    binding.tabCockpit.tvSubStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
                 }
                 !isBtOn -> {
-                    binding.tvSubStatus.text = "Turn ON Bluetooth in Quick Settings"
-                    binding.tvSubStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
+                    binding.tabCockpit.tvSubStatus.text = "Turn ON Bluetooth in Quick Settings"
+                    binding.tabCockpit.tvSubStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
                 }
                 isGpsRequiredForBle && !isGpsOn -> {
-                    binding.tvSubStatus.text = "Turn ON Location (GPS) in Quick Settings"
-                    binding.tvSubStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
+                    binding.tabCockpit.tvSubStatus.text = "Turn ON Location (GPS) in Quick Settings"
+                    binding.tabCockpit.tvSubStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
                 }
                 else -> {
-                    binding.tvSubStatus.text = if (bleManager.isAutoConnectEnabled) {
+                    binding.tabCockpit.tvSubStatus.text = if (bleManager.isAutoConnectEnabled) {
                         "Auto-connect active • waiting for bike"
                     } else {
                         "Auto-connect paused • tap Scan to connect"
                     }
-                    binding.tvSubStatus.setTextColor(currentTheme.textTertiaryColor)
+                    binding.tabCockpit.tvSubStatus.setTextColor(currentTheme.textTertiaryColor)
                 }
             }
         }
@@ -5686,75 +5832,75 @@ class MainActivity : AppCompatActivity() {
                 bleManager.connectionState.collectLatest { state ->
                 when (state) {
                     is BleConnectionState.Disconnected -> {
-                        stopStatusDotPulse(binding.viewStatusDot)
+                        stopStatusDotPulse(binding.tabCockpit.viewStatusDot)
                         stopStatusDotPulse(binding.viewTopConnectionDot)
-                        binding.viewStatusDot.backgroundTintList = ColorStateList.valueOf(currentTheme.accentColor)
-                        binding.tvConnectionStatus.text = "Disconnected"
-                        binding.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
-                        binding.tvSubStatus.text = if (bleManager.isAutoConnectEnabled) {
+                        binding.tabCockpit.viewStatusDot.backgroundTintList = ColorStateList.valueOf(currentTheme.accentColor)
+                        binding.tabCockpit.tvConnectionStatus.text = "Disconnected"
+                        binding.tabCockpit.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
+                        binding.tabCockpit.tvSubStatus.text = if (bleManager.isAutoConnectEnabled) {
                             "Auto-connect active • waiting for bike"
                         } else {
                             "Auto-connect paused • tap Scan to connect"
                         }
-                        binding.tvSubStatus.setTextColor(currentTheme.textSecondaryColor)
-                        binding.btnScan.text = "Scan"
-                        binding.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
-                        binding.btnScan.setTextColor(currentTheme.onPrimaryColor)
-                        binding.layoutDeviceList.visibility = if (bleManager.discoveredBikes.value.isNotEmpty()) View.VISIBLE else View.GONE
+                        binding.tabCockpit.tvSubStatus.setTextColor(currentTheme.textSecondaryColor)
+                        binding.tabCockpit.btnScan.text = "Scan"
+                        binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
+                        binding.tabCockpit.btnScan.setTextColor(currentTheme.onPrimaryColor)
+                        binding.tabCockpit.layoutDeviceList.visibility = if (bleManager.discoveredBikes.value.isNotEmpty()) View.VISIBLE else View.GONE
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_disconnected)
                         binding.tvTopConnectionStatus.text = "OFFLINE"
                         binding.tvTopConnectionStatus.setTextColor(currentTheme.textTertiaryColor)
                     }
                     is BleConnectionState.Scanning -> {
-                        startStatusDotPulse(binding.viewStatusDot)
+                        startStatusDotPulse(binding.tabCockpit.viewStatusDot)
                         startStatusDotPulse(binding.viewTopConnectionDot)
-                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_scanning)
-                        binding.tvConnectionStatus.text = "Searching for bike..."
-                        binding.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
-                        binding.tvSubStatus.text = "Auto-scanning • ensure bike ignition is ON"
-                        binding.tvSubStatus.setTextColor(currentTheme.textSecondaryColor)
-                        binding.btnScan.text = "Stop"
-                        binding.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
-                        binding.btnScan.setTextColor(currentTheme.onPrimaryColor)
-                        binding.layoutDeviceList.visibility = if (bleManager.discoveredBikes.value.isNotEmpty()) View.VISIBLE else View.GONE
+                        binding.tabCockpit.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_scanning)
+                        binding.tabCockpit.tvConnectionStatus.text = "Searching for bike..."
+                        binding.tabCockpit.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
+                        binding.tabCockpit.tvSubStatus.text = "Auto-scanning • ensure bike ignition is ON"
+                        binding.tabCockpit.tvSubStatus.setTextColor(currentTheme.textSecondaryColor)
+                        binding.tabCockpit.btnScan.text = "Stop"
+                        binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
+                        binding.tabCockpit.btnScan.setTextColor(currentTheme.onPrimaryColor)
+                        binding.tabCockpit.layoutDeviceList.visibility = if (bleManager.discoveredBikes.value.isNotEmpty()) View.VISIBLE else View.GONE
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_scanning)
                         binding.tvTopConnectionStatus.text = "SEARCHING"
                         binding.tvTopConnectionStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_scanning))
                     }
                     is BleConnectionState.Connecting -> {
-                        startStatusDotPulse(binding.viewStatusDot)
+                        startStatusDotPulse(binding.tabCockpit.viewStatusDot)
                         startStatusDotPulse(binding.viewTopConnectionDot)
-                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_scanning)
-                        binding.tvConnectionStatus.text = "Connecting..."
-                        binding.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
-                        binding.tvSubStatus.text = state.deviceName
-                        binding.tvSubStatus.setTextColor(currentTheme.textSecondaryColor)
-                        binding.btnScan.text = "Cancel"
-                        binding.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
-                        binding.btnScan.setTextColor(currentTheme.accentColor)
+                        binding.tabCockpit.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_scanning)
+                        binding.tabCockpit.tvConnectionStatus.text = "Connecting..."
+                        binding.tabCockpit.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
+                        binding.tabCockpit.tvSubStatus.text = state.deviceName
+                        binding.tabCockpit.tvSubStatus.setTextColor(currentTheme.textSecondaryColor)
+                        binding.tabCockpit.btnScan.text = "Cancel"
+                        binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
+                        binding.tabCockpit.btnScan.setTextColor(currentTheme.accentColor)
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_scanning)
                         binding.tvTopConnectionStatus.text = "CONNECTING"
                         binding.tvTopConnectionStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_scanning))
                     }
                     is BleConnectionState.Connected -> {
-                        stopStatusDotPulse(binding.viewStatusDot)
+                        stopStatusDotPulse(binding.tabCockpit.viewStatusDot)
                         stopStatusDotPulse(binding.viewTopConnectionDot)
                         BikeBleForegroundService.start(this@MainActivity)
                         val isTft = bleManager.isConnectedToTftCluster()
                         val clusterTypeLabel = if (isTft) "TFT" else "LCD"
-                        binding.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_connected)
-                        binding.tvConnectionStatus.text = "Connected ($clusterTypeLabel) • ${state.deviceName}"
-                        binding.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
-                        binding.tvSubStatus.text = "Cluster synced (${state.address})"
-                        binding.tvSubStatus.setTextColor(currentTheme.textSecondaryColor)
-                        binding.btnScan.text = "Disconnect"
-                        binding.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
-                        binding.btnScan.setTextColor(currentTheme.accentColor)
-                        binding.layoutDeviceList.visibility = View.GONE
-                        binding.btnSyncPhonebookCalls.visibility = if (isTft) View.VISIBLE else View.GONE
+                        binding.tabCockpit.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_connected)
+                        binding.tabCockpit.tvConnectionStatus.text = "Connected ($clusterTypeLabel) • ${state.deviceName}"
+                        binding.tabCockpit.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
+                        binding.tabCockpit.tvSubStatus.text = "Cluster synced (${state.address})"
+                        binding.tabCockpit.tvSubStatus.setTextColor(currentTheme.textSecondaryColor)
+                        binding.tabCockpit.btnScan.text = "Disconnect"
+                        binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
+                        binding.tabCockpit.btnScan.setTextColor(currentTheme.accentColor)
+                        binding.tabCockpit.layoutDeviceList.visibility = View.GONE
+                        binding.tabSettings.btnSyncPhonebookCalls.visibility = if (isTft) View.VISIBLE else View.GONE
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_connected)
                         binding.tvTopConnectionStatus.text = if (isTft) "TFT CONNECTED" else "LCD CONNECTED"
@@ -5763,13 +5909,13 @@ class MainActivity : AppCompatActivity() {
                         recordSyncTime()
                     }
                     is BleConnectionState.Error -> {
-                        stopStatusDotPulse(binding.viewStatusDot)
+                        stopStatusDotPulse(binding.tabCockpit.viewStatusDot)
                         stopStatusDotPulse(binding.viewTopConnectionDot)
-                        binding.viewStatusDot.backgroundTintList = ColorStateList.valueOf(currentTheme.accentColor)
-                        binding.tvConnectionStatus.text = state.message
-                        binding.btnScan.text = "Scan"
-                        binding.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
-                        binding.btnScan.setTextColor(currentTheme.onPrimaryColor)
+                        binding.tabCockpit.viewStatusDot.backgroundTintList = ColorStateList.valueOf(currentTheme.accentColor)
+                        binding.tabCockpit.tvConnectionStatus.text = state.message
+                        binding.tabCockpit.btnScan.text = "Scan"
+                        binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
+                        binding.tabCockpit.btnScan.setTextColor(currentTheme.onPrimaryColor)
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_disconnected)
                         binding.tvTopConnectionStatus.text = "OFFLINE"
@@ -5793,11 +5939,11 @@ class MainActivity : AppCompatActivity() {
                 bleManager.lastSentPacket.collectLatest { packet ->
                     if (packet != null) {
                         val compactHex = DebugLogRepository.toCompactHex(packet, maxBytes = 12)
-                        binding.tvPacketHex.text = "Last Frame (${packet.size}B): $compactHex • payload redacted"
-                        binding.tvPacketDecoded.text = "Decoded: ${DebugLogRepository.summarizeBlePacket(packet)}"
+                        binding.tabSettings.tvPacketHex.text = "Last Frame (${packet.size}B): $compactHex • payload redacted"
+                        binding.tabSettings.tvPacketDecoded.text = "Decoded: ${DebugLogRepository.summarizeBlePacket(packet)}"
                     } else {
-                        binding.tvPacketHex.text = "Last BLE Packet: None"
-                        binding.tvPacketDecoded.text = "Decoded: Waiting for BLE frame..."
+                        binding.tabSettings.tvPacketHex.text = "Last BLE Packet: None"
+                        binding.tabSettings.tvPacketDecoded.text = "Decoded: Waiting for BLE frame..."
                     }
                 }
             }
@@ -5817,7 +5963,7 @@ class MainActivity : AppCompatActivity() {
                     TftMirrorStatus.CONNECTING_WIFI, TftMirrorStatus.WIFI_CONNECTED_WAITING_TCP -> R.color.status_scanning
                     TftMirrorStatus.IDLE, TftMirrorStatus.ERROR -> R.color.status_disconnected
                 }
-                binding.viewTftWifiDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, dotRes)
+                binding.tabCockpit.viewTftWifiDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, dotRes)
 
                 val targetSsid = mirror.ssid.ifBlank {
                     appSettings.tftWifiSsid.ifBlank {
@@ -5826,7 +5972,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val isOtcConnected = (ble is BleConnectionState.Connected) && !bleManager.isConnectedToTftCluster()
 
-                binding.tvTftWifiStatus.text = when (mirror.status) {
+                binding.tabCockpit.tvTftWifiStatus.text = when (mirror.status) {
                     TftMirrorStatus.IDLE -> {
                         if (isOtcConnected) {
                             "OTC LCD cluster connected • Wi-Fi mirror is for TFT (NS400Z)"
@@ -5855,7 +6001,7 @@ class MainActivity : AppCompatActivity() {
                     TftMirrorStatus.ERROR -> "Error • Check Wi-Fi / VIN config"
                 }
 
-                binding.tvTftWifiMeta.text = when {
+                binding.tabCockpit.tvTftWifiMeta.text = when {
                     !mirror.errorMessage.isNullOrBlank() -> mirror.errorMessage
                     active && mirror.framesSent > 0 -> {
                         val parkTag = if (mirror.isBikeStationary) "Stationary" else "Moving"
@@ -5879,9 +6025,9 @@ class MainActivity : AppCompatActivity() {
 
                 val isHandshaking = mirror.status == TftMirrorStatus.CONNECTING_WIFI ||
                     mirror.status == TftMirrorStatus.WIFI_CONNECTED_WAITING_TCP
-                binding.progressTftHandshake.visibility = if (isHandshaking) View.VISIBLE else View.GONE
+                binding.tabCockpit.progressTftHandshake.visibility = if (isHandshaking) View.VISIBLE else View.GONE
                 if (isHandshaking) {
-                    binding.progressTftHandshake.setIndicatorColor(
+                    binding.tabCockpit.progressTftHandshake.setIndicatorColor(
                         if (mirror.status == TftMirrorStatus.CONNECTING_WIFI)
                             ContextCompat.getColor(this@MainActivity, R.color.amber_accent)
                         else
@@ -5893,24 +6039,24 @@ class MainActivity : AppCompatActivity() {
                 val isHudActive = active && mirror.source == TftMirrorSource.COCKPIT_HUD
                 val isLiveMapActive = active && mirror.source == TftMirrorSource.LIVE_MAP
 
-                binding.btnModeBluetoothMap.text = when {
+                binding.tabCockpit.btnModeBluetoothMap.text = when {
                     isHudActive -> "1) Bluetooth Mapping  •  Stop HUD Mirror"
                     isLiveMapActive || isScreenCastActive -> "1) Bluetooth Mapping  •  Switch to GMap BLE / HUD"
                     else -> "1) Bluetooth Mapping  •  Google Maps BLE TBT"
                 }
-                binding.btnToggleTftHudMirror.text = when {
+                binding.tabCockpit.btnToggleTftHudMirror.text = when {
                     isLiveMapActive -> "2) TFT Mapping (Active)  •  Tap to Stop Open TFT Map"
                     isScreenCastActive || isHudActive -> "2) TFT Mapping (Default)  •  Switch to Open TFT Map"
                     else -> "2) TFT Mapping (Default)  •  Open TFT Map (Lock-Proof)"
                 }
-                binding.btnCastLiveScreen.text = when {
+                binding.tabCockpit.btnCastLiveScreen.text = when {
                     isScreenCastActive -> "3) Screen Mirroring (Active)  •  Tap to Stop Cast"
                     isLiveMapActive || isHudActive -> "3) Screen Mirroring  •  Switch to GMap Cast First"
                     else -> "3) Screen Mirroring  •  Google Maps Cast (Opens GMap First)"
                 }
-                binding.btnModeBluetoothMap.isEnabled = !isHandshaking
-                binding.btnToggleTftHudMirror.isEnabled = !isHandshaking && !isOtcConnected
-                binding.btnCastLiveScreen.isEnabled = !isHandshaking && !isOtcConnected
+                binding.tabCockpit.btnModeBluetoothMap.isEnabled = !isHandshaking
+                binding.tabCockpit.btnToggleTftHudMirror.isEnabled = !isHandshaking && !isOtcConnected
+                binding.tabCockpit.btnCastLiveScreen.isEnabled = !isHandshaking && !isOtcConnected
                 refreshPrimaryModeButtons()
 
                 val isLiveCast = active && mirror.source == TftMirrorSource.LIVE_SCREEN_CAST
@@ -5936,7 +6082,7 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("ClickableViewAccessibility")
     private fun setupTftAndLogDebugger() {
         val wifiMgr = TftWifiMirrorManager.getInstance(this)
-        val dbg = binding.labsTftDebug
+        val dbg = binding.tabSettings.labsTftDebug
 
         attachTftTouchMapper(dbg.ivTftDebugPreview) { x, y ->
             val live = wifiMgr.mirrorState.value.status != TftMirrorStatus.IDLE &&
@@ -6366,7 +6512,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(previewFrame)
 
         val tvMetrics = TextView(this).apply {
-            text = binding.labsTftDebug.tvTftDbgMetrics.text
+            text = binding.tabSettings.labsTftDebug.tvTftDbgMetrics.text
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 11f
             typeface = Typeface.MONOSPACE
@@ -6449,7 +6595,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateDebugFilterChipsUi() {
         val theme = currentTheme
-        val dbg = binding.labsTftDebug
+        val dbg = binding.tabSettings.labsTftDebug
         val chips = listOf(
             dbg.btnLogFilterAll to DebugFilter.ALL,
             dbg.btnLogFilterBle to DebugFilter.BLE,
@@ -6474,7 +6620,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun renderDebugLogsUi(entries: List<com.pulsarnav.app.debug.DebugLogEntry>, forceRender: Boolean) {
         if (!forceRender && !isAccountTabVisible.value) return
-        val dbg = binding.labsTftDebug
+        val dbg = binding.tabSettings.labsTftDebug
         dbg.tvBleDiagBanner.text = bleManager.getDebugDiagnosticsSummary()
         val filterSnapshot = activeDebugFilter
         val errCount = DebugLogRepository.errorCount.value
@@ -7533,10 +7679,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         lastRenderedBikesSignature = signature
-        binding.layoutDeviceList.removeAllViews()
-        binding.layoutDeviceList.visibility = if (bikes.isNotEmpty()) View.VISIBLE else View.GONE
+        binding.tabCockpit.layoutDeviceList.removeAllViews()
+        binding.tabCockpit.layoutDeviceList.visibility = if (bikes.isNotEmpty()) View.VISIBLE else View.GONE
         for (bike in bikes) {
-            val itemView = LayoutInflater.from(this).inflate(R.layout.item_device, binding.layoutDeviceList, false)
+            val itemView = LayoutInflater.from(this).inflate(R.layout.item_device, binding.tabCockpit.layoutDeviceList, false)
             (itemView as? MaterialCardView)?.apply {
                 setCardBackgroundColor(currentTheme.cardColor)
                 strokeColor = currentTheme.cardBorderColor
@@ -7556,7 +7702,7 @@ class MainActivity : AppCompatActivity() {
                     bleManager.connect(bike.device)
                 }
             }
-            binding.layoutDeviceList.addView(itemView)
+            binding.tabCockpit.layoutDeviceList.addView(itemView)
         }
     }
 
@@ -7592,38 +7738,38 @@ class MainActivity : AppCompatActivity() {
                             }
                             updateNavDisplay(step.maneuver, dist, street, etaStr)
                         } else if (!bleManager.isSimulationRunning.value) {
-                            binding.tvDistance.text = "-- m"
-                            binding.tvStreetName.text = if (!isNotificationAccessGranted()) {
+                            binding.tabSettings.tvDistance.text = "-- m"
+                            binding.tabSettings.tvStreetName.text = if (!isNotificationAccessGranted()) {
                                 "Enable Notification Access or tap Search"
                             } else if (!diag.mapsActiveInShade) {
                                 "Waiting for Maps Notif (tap Maps Fix ›)"
                             } else {
                                 "Waiting for Google Maps..."
                             }
-                            binding.tvManeuverIcon.text = "⬆"
-                            binding.tvEtaBadge.text = "-- min ETA"
+                            binding.tabSettings.tvManeuverIcon.text = "⬆"
+                            binding.tabSettings.tvEtaBadge.text = "-- min ETA"
                         }
                         updateNotificationAccessUi()
 
                         // Update Active TFT Live Navigation Dashboard Card
                         val isTftNavRunning = mapUi.routeActive || mapUi.isLoadingRoute || mapUi.isRerouting
                         if (isTftNavRunning) {
-                            binding.cardActiveTftNavigation.visibility = View.VISIBLE
+                            binding.tabCockpit.cardActiveTftNavigation.visibility = View.VISIBLE
                             when {
                                 mapUi.isRerouting -> {
-                                    binding.tvActiveNavNextTurn.text = "Rerouting..."
-                                    binding.tvActiveNavTripSummary.text = "Recalculating route to ${mapUi.destinationLabel}..."
-                                    binding.tvActiveNavStatusBadge.text = "REROUTING"
-                                    binding.btnActiveNavReroute.isEnabled = false
+                                    binding.tabCockpit.tvActiveNavNextTurn.text = "Rerouting..."
+                                    binding.tabCockpit.tvActiveNavTripSummary.text = "Recalculating route to ${mapUi.destinationLabel}..."
+                                    binding.tabCockpit.tvActiveNavStatusBadge.text = "REROUTING"
+                                    binding.tabCockpit.btnActiveNavReroute.isEnabled = false
                                 }
                                 mapUi.isLoadingRoute -> {
-                                    binding.tvActiveNavNextTurn.text = "Calculating Route"
-                                    binding.tvActiveNavTripSummary.text = "Looking up ${mapUi.destinationLabel}..."
-                                    binding.tvActiveNavStatusBadge.text = "CALCULATING"
-                                    binding.btnActiveNavReroute.isEnabled = false
+                                    binding.tabCockpit.tvActiveNavNextTurn.text = "Calculating Route"
+                                    binding.tabCockpit.tvActiveNavTripSummary.text = "Looking up ${mapUi.destinationLabel}..."
+                                    binding.tabCockpit.tvActiveNavStatusBadge.text = "CALCULATING"
+                                    binding.tabCockpit.btnActiveNavReroute.isEnabled = false
                                 }
                                 else -> {
-                                    binding.btnActiveNavReroute.isEnabled = true
+                                    binding.tabCockpit.btnActiveNavReroute.isEnabled = true
                                     val turnTitle = if (step != null) {
                                         val dist = step.rawDistanceText.ifBlank { "${step.distanceMeters} m" }
                                         val street = step.streetName.ifBlank { step.maneuver.description }
@@ -7631,17 +7777,17 @@ class MainActivity : AppCompatActivity() {
                                     } else {
                                         mapUi.destinationLabel.ifBlank { "TFT Live Navigation" }
                                     }
-                                    binding.tvActiveNavNextTurn.text = turnTitle
+                                    binding.tabCockpit.tvActiveNavNextTurn.text = turnTitle
                                     val stats = listOfNotNull(
                                         mapUi.remainingDistanceText.ifBlank { null },
                                         mapUi.remainingEtaText.ifBlank { null }
                                     ).joinToString(" • ")
-                                    binding.tvActiveNavTripSummary.text = stats.ifBlank { "Active on TFT Cluster" }
-                                    binding.tvActiveNavStatusBadge.text = "TFT LIVE"
+                                    binding.tabCockpit.tvActiveNavTripSummary.text = stats.ifBlank { "Active on TFT Cluster" }
+                                    binding.tabCockpit.tvActiveNavStatusBadge.text = "TFT LIVE"
                                 }
                             }
                         } else {
-                            binding.cardActiveTftNavigation.visibility = View.GONE
+                            binding.tabCockpit.cardActiveTftNavigation.visibility = View.GONE
                         }
                     }
                 }
@@ -7658,10 +7804,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateNavDisplay(m: Maneuver, distText: String, street: String, etaText: String) {
-        binding.tvDistance.text = distText
-        binding.tvStreetName.text = street
-        binding.tvManeuverIcon.text = getArrowForManeuver(m)
-        binding.tvEtaBadge.text = etaText
+        binding.tabSettings.tvDistance.text = distText
+        binding.tabSettings.tvStreetName.text = street
+        binding.tabSettings.tvManeuverIcon.text = getArrowForManeuver(m)
+        binding.tabSettings.tvEtaBadge.text = etaText
     }
 
     private fun updateSimulationUiState(running: Boolean, maneuver: Maneuver?) {
@@ -7674,47 +7820,47 @@ class MainActivity : AppCompatActivity() {
         val activeText = theme.onPrimaryColor
 
         if (running && maneuver == Maneuver.TURN_LEFT) {
-            binding.btnTestLeft.backgroundTintList = activeTint
-            binding.btnTestLeft.setTextColor(activeText)
+            binding.tabSettings.btnTestLeft.backgroundTintList = activeTint
+            binding.tabSettings.btnTestLeft.setTextColor(activeText)
         } else {
-            binding.btnTestLeft.backgroundTintList = defaultSubtle
-            binding.btnTestLeft.strokeColor = defaultBorder
-            binding.btnTestLeft.setTextColor(defaultText)
+            binding.tabSettings.btnTestLeft.backgroundTintList = defaultSubtle
+            binding.tabSettings.btnTestLeft.strokeColor = defaultBorder
+            binding.tabSettings.btnTestLeft.setTextColor(defaultText)
         }
 
         if (running && maneuver == Maneuver.STRAIGHT) {
-            binding.btnTestStraight.backgroundTintList = activeTint
-            binding.btnTestStraight.setTextColor(activeText)
+            binding.tabSettings.btnTestStraight.backgroundTintList = activeTint
+            binding.tabSettings.btnTestStraight.setTextColor(activeText)
         } else {
-            binding.btnTestStraight.backgroundTintList = defaultSubtle
-            binding.btnTestStraight.strokeColor = defaultBorder
-            binding.btnTestStraight.setTextColor(defaultText)
+            binding.tabSettings.btnTestStraight.backgroundTintList = defaultSubtle
+            binding.tabSettings.btnTestStraight.strokeColor = defaultBorder
+            binding.tabSettings.btnTestStraight.setTextColor(defaultText)
         }
 
         if (running && maneuver == Maneuver.TURN_RIGHT) {
-            binding.btnTestRight.backgroundTintList = activeTint
-            binding.btnTestRight.setTextColor(activeText)
+            binding.tabSettings.btnTestRight.backgroundTintList = activeTint
+            binding.tabSettings.btnTestRight.setTextColor(activeText)
         } else {
-            binding.btnTestRight.backgroundTintList = defaultSubtle
-            binding.btnTestRight.strokeColor = defaultBorder
-            binding.btnTestRight.setTextColor(defaultText)
+            binding.tabSettings.btnTestRight.backgroundTintList = defaultSubtle
+            binding.tabSettings.btnTestRight.strokeColor = defaultBorder
+            binding.tabSettings.btnTestRight.setTextColor(defaultText)
         }
 
         if (running && (maneuver == Maneuver.ROUNDABOUT_LEFT || maneuver == Maneuver.ROUNDABOUT_RIGHT)) {
-            binding.btnTestRoundabout.backgroundTintList = activeTint
-            binding.btnTestRoundabout.setTextColor(activeText)
+            binding.tabSettings.btnTestRoundabout.backgroundTintList = activeTint
+            binding.tabSettings.btnTestRoundabout.setTextColor(activeText)
         } else {
-            binding.btnTestRoundabout.backgroundTintList = defaultSubtle
-            binding.btnTestRoundabout.strokeColor = defaultBorder
-            binding.btnTestRoundabout.setTextColor(defaultText)
+            binding.tabSettings.btnTestRoundabout.backgroundTintList = defaultSubtle
+            binding.tabSettings.btnTestRoundabout.strokeColor = defaultBorder
+            binding.tabSettings.btnTestRoundabout.setTextColor(defaultText)
         }
 
         if (running) {
-            binding.btnStopSimulation.strokeColor = ColorStateList.valueOf(theme.accentColor)
-            binding.btnStopSimulation.setTextColor(theme.accentColor)
+            binding.tabSettings.btnStopSimulation.strokeColor = ColorStateList.valueOf(theme.accentColor)
+            binding.tabSettings.btnStopSimulation.setTextColor(theme.accentColor)
         } else {
-            binding.btnStopSimulation.strokeColor = defaultBorder
-            binding.btnStopSimulation.setTextColor(theme.textSecondaryColor)
+            binding.tabSettings.btnStopSimulation.strokeColor = defaultBorder
+            binding.tabSettings.btnStopSimulation.setTextColor(theme.textSecondaryColor)
         }
     }
 
@@ -7725,38 +7871,38 @@ class MainActivity : AppCompatActivity() {
                     callManager.callInfo.collectLatest { call ->
                         when (call.state) {
                             CallState.INCOMING_CALL -> {
-                                binding.tvCallerStatus.text = "Incoming Call: ${call.callerName ?: "Unknown"} (${call.callerNumber.orEmpty()})"
-                                binding.tvCallerStatus.setTextColor(currentTheme.accentColor)
-                                binding.btnSimulateCall.text = "End Call"
+                                binding.tabSettings.tvCallerStatus.text = "Incoming Call: ${call.callerName ?: "Unknown"} (${call.callerNumber.orEmpty()})"
+                                binding.tabSettings.tvCallerStatus.setTextColor(currentTheme.accentColor)
+                                binding.tabSettings.btnSimulateCall.text = "End Call"
                             }
                             CallState.ACTIVE_CALL -> {
-                                binding.tvCallerStatus.text = "Active Call: ${call.callerName ?: "In Call"}"
-                                binding.tvCallerStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_connected))
-                                binding.btnSimulateCall.text = "End Call"
+                                binding.tabSettings.tvCallerStatus.text = "Active Call: ${call.callerName ?: "In Call"}"
+                                binding.tabSettings.tvCallerStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_connected))
+                                binding.tabSettings.btnSimulateCall.text = "End Call"
                             }
                             CallState.OUTGOING_CALL -> {
-                                binding.tvCallerStatus.text = "Outgoing Call: ${call.callerName ?: "Dialing..."}"
-                                binding.tvCallerStatus.setTextColor(currentTheme.accentColor)
-                                binding.btnSimulateCall.text = "End Call"
+                                binding.tabSettings.tvCallerStatus.text = "Outgoing Call: ${call.callerName ?: "Dialing..."}"
+                                binding.tabSettings.tvCallerStatus.setTextColor(currentTheme.accentColor)
+                                binding.tabSettings.btnSimulateCall.text = "End Call"
                             }
                             else -> {
-                                binding.tvCallerStatus.text = "Phone Idle • No incoming call"
-                                binding.tvCallerStatus.setTextColor(currentTheme.textPrimaryColor)
-                                binding.btnSimulateCall.text = "Call"
+                                binding.tabSettings.tvCallerStatus.text = "Phone Idle • No incoming call"
+                                binding.tabSettings.tvCallerStatus.setTextColor(currentTheme.textPrimaryColor)
+                                binding.tabSettings.btnSimulateCall.text = "Call"
                             }
                         }
-                        binding.tvMissedCallBadge.text = "${call.missedCallCount} Missed"
+                        binding.tabSettings.tvMissedCallBadge.text = "${call.missedCallCount} Missed"
                     }
                 }
 
                 launch {
                     mediaControlManager.lastMediaEvent.collectLatest { event ->
                         if (event != null) {
-                            binding.tvMediaBanner.text = "Media Control: $event"
-                            binding.tvMediaBanner.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_connected))
+                            binding.tabSettings.tvMediaBanner.text = "Media Control: $event"
+                            binding.tabSettings.tvMediaBanner.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_connected))
                         } else {
-                            binding.tvMediaBanner.text = "Handlebar Button: Click = Play/Pause • Hold = Next • Click+Hold = Prev"
-                            binding.tvMediaBanner.setTextColor(currentTheme.accentColor)
+                            binding.tabSettings.tvMediaBanner.text = "Handlebar Button: Click = Play/Pause • Hold = Next • Click+Hold = Prev"
+                            binding.tabSettings.tvMediaBanner.setTextColor(currentTheme.accentColor)
                         }
                     }
                 }
@@ -7769,11 +7915,11 @@ class MainActivity : AppCompatActivity() {
                             } else {
                                 "WhatsApp Alert"
                             }
-                            binding.tvWhatsAppAlertBanner.text = "$label: ${alert.sender} (Showing on cluster)"
-                            binding.tvWhatsAppAlertBanner.setTextColor(currentTheme.accentColor)
+                            binding.tabSettings.tvWhatsAppAlertBanner.text = "$label: ${alert.sender} (Showing on cluster)"
+                            binding.tabSettings.tvWhatsAppAlertBanner.setTextColor(currentTheme.accentColor)
                         } else {
-                            binding.tvWhatsAppAlertBanner.text = "Messaging Alerts: Listening (WhatsApp & SMS)"
-                            binding.tvWhatsAppAlertBanner.setTextColor(currentTheme.textSecondaryColor)
+                            binding.tabSettings.tvWhatsAppAlertBanner.text = "Messaging Alerts: Listening (WhatsApp & SMS)"
+                            binding.tabSettings.tvWhatsAppAlertBanner.setTextColor(currentTheme.textSecondaryColor)
                         }
                     }
                 }
@@ -7781,11 +7927,11 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     bleManager.lastClusterAction.collectLatest { action ->
                         if (action != null) {
-                            binding.tvClusterActionStatus.text = "Cluster Action: $action"
-                            binding.tvClusterActionStatus.setTextColor(currentTheme.accentColor)
+                            binding.tabSettings.tvClusterActionStatus.text = "Cluster Action: $action"
+                            binding.tabSettings.tvClusterActionStatus.setTextColor(currentTheme.accentColor)
                         } else {
-                            binding.tvClusterActionStatus.text = "Cluster Action: Waiting for switchgear / phonebook sync"
-                            binding.tvClusterActionStatus.setTextColor(currentTheme.textSecondaryColor)
+                            binding.tabSettings.tvClusterActionStatus.text = "Cluster Action: Waiting for switchgear / phonebook sync"
+                            binding.tabSettings.tvClusterActionStatus.setTextColor(currentTheme.textSecondaryColor)
                         }
                     }
                 }
@@ -7799,107 +7945,104 @@ class MainActivity : AppCompatActivity() {
         val currentOdo = status.totalOdometerKm
         val currentTarget = status.nextServiceTargetOdoKm
 
-        val options = mutableListOf<String>()
-        options.add("1st Service (500 km - Break-in / New Bike)")
-        options.add("2nd Service (5,000 km)")
-        options.add("3rd Service (10,000 km)")
-        options.add("Periodic (+5,000 km from current ODO)")
-        if (status.isServiceOverdue) {
-            options.add("Overdue Extension (+500 km)")
-            options.add("Mark Service Completed Today")
-        }
-        options.add("Custom Target Odometer...")
-
-        val titleText = if (status.isServiceOverdue) {
-            "Service OVERDUE by %.0f km (Target: %.0f)".format(status.serviceOverdueKm, currentTarget)
-        } else {
-            "Service Target (%.0f km left • Target: %.0f km)".format(status.serviceRemainingKm, currentTarget)
-        }
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle(titleText)
-            .setItems(options.toTypedArray()) { _, which ->
-                provideHapticFeedback()
-                when (options[which]) {
-                    "1st Service (500 km - Break-in / New Bike)" -> {
-                        maintenanceManager.setNextServiceTargetOdo(500.0)
-                        recordSyncTime()
-                        showFeedback("Next service target set to 500 km (1st Service)")
-                    }
-                    "2nd Service (5,000 km)" -> {
-                        maintenanceManager.setNextServiceTargetOdo(5000.0)
-                        recordSyncTime()
-                        showFeedback("Next service target set to 5,000 km (2nd Service)")
-                    }
-                    "3rd Service (10,000 km)" -> {
-                        maintenanceManager.setNextServiceTargetOdo(10000.0)
-                        recordSyncTime()
-                        showFeedback("Next service target set to 10,000 km (3rd Service)")
-                    }
-                    "Periodic (+5,000 km from current ODO)" -> {
-                        val target = currentOdo + MaintenanceManager.SERVICE_INTERVAL_KM
-                        maintenanceManager.setNextServiceTargetOdo(target)
-                        recordSyncTime()
-                        showFeedback(String.format(Locale.US, "Next service target set to %.0f km", target))
-                    }
-                    "Overdue Extension (+500 km)" -> {
-                        maintenanceManager.rescheduleNextService(500.0)
-                        recordSyncTime()
-                        showFeedback("Service rescheduled. Extended by 500 km.")
-                    }
-                    "Mark Service Completed Today" -> {
-                        maintenanceManager.markServiceDone()
-                        recordSyncTime()
-                        showFeedback(String.format(Locale.US, "Service marked completed. Next target: %.0f km", maintenanceManager.status.value.nextServiceTargetOdoKm))
-                    }
-                    "Custom Target Odometer..." -> {
-                        showCustomServiceTargetDialog()
-                    }
-                }
+        val actions = mutableListOf(
+            M3InfoActionSpec("1st Service • 500 km (Break-in)") {
+                maintenanceManager.setNextServiceTargetOdo(500.0)
+                recordSyncTime()
+                showFeedback("Next service target set to 500 km (1st Service)")
+            },
+            M3InfoActionSpec("2nd Service • 5,000 km") {
+                maintenanceManager.setNextServiceTargetOdo(5000.0)
+                recordSyncTime()
+                showFeedback("Next service target set to 5,000 km (2nd Service)")
+            },
+            M3InfoActionSpec("3rd Service • 10,000 km") {
+                maintenanceManager.setNextServiceTargetOdo(10000.0)
+                recordSyncTime()
+                showFeedback("Next service target set to 10,000 km (3rd Service)")
+            },
+            M3InfoActionSpec("Periodic (+5,000 km from current ODO)", isHighlighted = !status.isServiceOverdue) {
+                val target = currentOdo + MaintenanceManager.SERVICE_INTERVAL_KM
+                maintenanceManager.setNextServiceTargetOdo(target)
+                recordSyncTime()
+                showFeedback(String.format(Locale.US, "Next service target set to %.0f km", target))
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        )
+        if (status.isServiceOverdue) {
+            actions.add(
+                M3InfoActionSpec("Overdue Extension (+500 km)") {
+                    maintenanceManager.rescheduleNextService(500.0)
+                    recordSyncTime()
+                    showFeedback("Service rescheduled. Extended by 500 km.")
+                }
+            )
+            actions.add(
+                M3InfoActionSpec("Mark Service Completed Today", isHighlighted = true) {
+                    maintenanceManager.markServiceDone()
+                    recordSyncTime()
+                    showFeedback(String.format(Locale.US, "Service marked completed. Next target: %.0f km", maintenanceManager.status.value.nextServiceTargetOdoKm))
+                }
+            )
+        }
+        actions.add(
+            M3InfoActionSpec("Custom Target Odometer…") {
+                showCustomServiceTargetDialog()
+            }
+        )
+
+        val subtitleText = if (status.isServiceOverdue) {
+            "OVERDUE by %.0f km (Current target: %.0f km)".format(status.serviceOverdueKm, currentTarget)
+        } else {
+            "%.0f km remaining • Target: %.0f km".format(status.serviceRemainingKm, currentTarget)
+        }
+
+        showM3InfoBottomSheet(
+            icon = "🔧",
+            title = "Service Interval Target",
+            subtitle = subtitleText,
+            actions = actions,
+            primaryLabel = "Cancel"
+        )
     }
 
     private fun showCustomServiceTargetDialog() {
-        val input = createThemedEditText(
-            hintText = "Target Odometer in km",
-            initialText = String.format(Locale.US, "%.0f", maintenanceManager.status.value.nextServiceTargetOdoKm),
-            inputTypeFlags = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
-        )
-        val container = FrameLayout(this).apply {
-            setPadding(50, 30, 50, 10)
-            addView(input)
-        }
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Set Custom Service Target Odometer")
-            .setView(container)
-            .setPositiveButton("Save") { _, _ ->
-                val target = parseDecimal(input.text?.toString())
-                if (target != null && target > 0) {
-                    maintenanceManager.setNextServiceTargetOdo(target)
-                    recordSyncTime()
-                    showFeedback(String.format(Locale.US, "Next service target set to %.0f km", target))
-                } else {
-                    showFeedback("Invalid odometer value", isAlert = true)
-                }
+        showM3FormBottomSheet(
+            icon = "🔧",
+            title = "Custom Service Target",
+            subtitle = "Set the odometer threshold for your next maintenance reminder",
+            fields = listOf(
+                M3FormFieldSpec(
+                    hint = "Target Odometer (km)",
+                    initialText = String.format(Locale.US, "%.0f", maintenanceManager.status.value.nextServiceTargetOdoKm),
+                    inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL
+                )
+            ),
+            primaryLabel = "Save Target"
+        ) { values, _ ->
+            val target = parseDecimal(values.firstOrNull())
+            if (target != null && target > 0) {
+                maintenanceManager.setNextServiceTargetOdo(target)
+                recordSyncTime()
+                showFeedback(String.format(Locale.US, "Next service target set to %.0f km", target))
+                true
+            } else {
+                showFeedback("Invalid odometer value", isAlert = true)
+                false
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
     }
 
     private fun updateBikeIssuesSummary() {
         val issues = appSettings.getBikeIssues()
         val openCount = issues.count { !it.isResolved }
         if (openCount > 0) {
-            binding.tvIssuesCountBadge.text = "$openCount Open"
-            binding.tvIssuesCountBadge.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
-            binding.tvIssuesCountBadge.setTextColor(currentTheme.accentColor)
+            binding.tabSupport.tvIssuesCountBadge.text = "$openCount Open"
+            binding.tabSupport.tvIssuesCountBadge.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
+            binding.tabSupport.tvIssuesCountBadge.setTextColor(currentTheme.accentColor)
         } else {
-            binding.tvIssuesCountBadge.text = "0 Pending"
-            binding.tvIssuesCountBadge.backgroundTintList = ColorStateList.valueOf(if (currentTheme.isLight) Color.parseColor("#EAECEF") else Color.parseColor("#2A2832"))
-            binding.tvIssuesCountBadge.setTextColor(ContextCompat.getColor(this, R.color.status_connected))
+            binding.tabSupport.tvIssuesCountBadge.text = "0 Pending"
+            binding.tabSupport.tvIssuesCountBadge.backgroundTintList = ColorStateList.valueOf(if (currentTheme.isLight) Color.parseColor("#EAECEF") else Color.parseColor("#2A2832"))
+            binding.tabSupport.tvIssuesCountBadge.setTextColor(ContextCompat.getColor(this, R.color.status_connected))
         }
     }
 
@@ -8058,39 +8201,39 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 maintenanceManager.status.collectLatest { s ->
                     updateHeroRangeDisplay()
-                    binding.tvChainRemaining.text = String.format(Locale.US, "%.0f km left", s.chainLubeRemainingKm)
-                    binding.progressChain.progress = s.chainLubePercent
-                    binding.tvSupportChainRemaining.text = String.format(Locale.US, "Chain Lube: %.0f km left", s.chainLubeRemainingKm.coerceAtLeast(0.0))
+                    binding.tabSupport.tvChainRemaining.text = String.format(Locale.US, "%.0f km left", s.chainLubeRemainingKm)
+                    binding.tabSupport.progressChain.progress = s.chainLubePercent
+                    binding.tabSupport.tvSupportChainRemaining.text = String.format(Locale.US, "Chain Lube: %.0f km left", s.chainLubeRemainingKm.coerceAtLeast(0.0))
 
                     if (s.isServiceOverdue) {
-                        binding.tvSupportServiceRemaining.text = "OVERDUE"
-                        binding.tvSupportServiceRemainingUnit.visibility = View.GONE
-                        binding.tvSupportServiceRemaining.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_disconnected))
-                        binding.tvServiceHistorySummary.text = "Service Overdue • Immediate maintenance required"
-                        binding.progressSupportService.progress = 100
-                        binding.tvSupportHealthNote.text = "Schedule periodic service to maintain engine longevity"
-                        binding.tvServiceRemaining.text = String.format(Locale.US, "OVERDUE by %.0f km", s.serviceOverdueKm)
-                        binding.tvServiceRemaining.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_disconnected))
-                        binding.progressService.progress = 100
+                        binding.tabSupport.tvSupportServiceRemaining.text = "OVERDUE"
+                        binding.tabSupport.tvSupportServiceRemainingUnit.visibility = View.GONE
+                        binding.tabSupport.tvSupportServiceRemaining.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_disconnected))
+                        binding.tabSupport.tvServiceHistorySummary.text = "Service Overdue • Immediate maintenance required"
+                        binding.tabSupport.progressSupportService.progress = 100
+                        binding.tabSupport.tvSupportHealthNote.text = "Schedule periodic service to maintain engine longevity"
+                        binding.tabSupport.tvServiceRemaining.text = String.format(Locale.US, "OVERDUE by %.0f km", s.serviceOverdueKm)
+                        binding.tabSupport.tvServiceRemaining.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_disconnected))
+                        binding.tabSupport.progressService.progress = 100
                     } else {
-                        binding.tvSupportServiceRemaining.text = String.format(Locale.US, "%.0f", s.serviceRemainingKm.coerceAtLeast(0.0))
-                        binding.tvSupportServiceRemainingUnit.visibility = View.VISIBLE
-                        binding.tvSupportServiceRemaining.setTextColor(currentTheme.accentColor)
+                        binding.tabSupport.tvSupportServiceRemaining.text = String.format(Locale.US, "%.0f", s.serviceRemainingKm.coerceAtLeast(0.0))
+                        binding.tabSupport.tvSupportServiceRemainingUnit.visibility = View.VISIBLE
+                        binding.tabSupport.tvSupportServiceRemaining.setTextColor(currentTheme.accentColor)
                         val serviceInterval = MaintenanceManager.SERVICE_INTERVAL_KM
                         val serviceElapsed = (serviceInterval - s.serviceRemainingKm.coerceIn(0.0, serviceInterval))
                         val serviceProgress = ((serviceElapsed / serviceInterval) * 100).toInt().coerceIn(0, 100)
-                        binding.progressSupportService.progress = serviceProgress
-                        binding.tvServiceHistorySummary.text = "Periodic Service • $serviceProgress% of cycle elapsed"
-                        binding.tvSupportHealthNote.text = String.format(Locale.US, "Next routine service due in %.0f km", s.serviceRemainingKm.coerceAtLeast(0.0))
-                        binding.tvServiceRemaining.text = String.format(Locale.US, "%.0f km left (Target: %.0f km)", s.serviceRemainingKm, s.nextServiceTargetOdoKm)
-                        binding.tvServiceRemaining.setTextColor(if (s.isServiceDue) ContextCompat.getColor(this@MainActivity, R.color.amber_accent) else currentTheme.accentColor)
-                        binding.progressService.progress = s.servicePercent
+                        binding.tabSupport.progressSupportService.progress = serviceProgress
+                        binding.tabSupport.tvServiceHistorySummary.text = "Periodic Service • $serviceProgress% of cycle elapsed"
+                        binding.tabSupport.tvSupportHealthNote.text = String.format(Locale.US, "Next routine service due in %.0f km", s.serviceRemainingKm.coerceAtLeast(0.0))
+                        binding.tabSupport.tvServiceRemaining.text = String.format(Locale.US, "%.0f km left (Target: %.0f km)", s.serviceRemainingKm, s.nextServiceTargetOdoKm)
+                        binding.tabSupport.tvServiceRemaining.setTextColor(if (s.isServiceDue) ContextCompat.getColor(this@MainActivity, R.color.amber_accent) else currentTheme.accentColor)
+                        binding.tabSupport.progressService.progress = s.servicePercent
                     }
 
                     if (s.isChainLubeDue) {
-                        binding.tvChainRemaining.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_scanning))
+                        binding.tabSupport.tvChainRemaining.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_scanning))
                     } else {
-                        binding.tvChainRemaining.setTextColor(currentTheme.accentColor)
+                        binding.tabSupport.tvChainRemaining.setTextColor(currentTheme.accentColor)
                     }
                 }
             }
@@ -8106,28 +8249,28 @@ class MainActivity : AppCompatActivity() {
                         updateHeroRangeDisplay()
                         updateBikeInvestmentDisplay()
                         if (stats.averageKmpl > 0.0) {
-                            binding.tvAvgMileage.text = if (stats.isEstimatedMileage) {
+                            binding.tabFuel.tvAvgMileage.text = if (stats.isEstimatedMileage) {
                                 "~${formatDecimal(stats.averageKmpl)}"
                             } else {
                                 formatDecimal(stats.averageKmpl)
                             }
-                            binding.tvAvgMileageUnit.text = if (stats.isEstimatedMileage) "km/l est." else "km/l"
-                            binding.tvAvgMileageUnit.visibility = View.VISIBLE
+                            binding.tabFuel.tvAvgMileageUnit.text = if (stats.isEstimatedMileage) "km/l est." else "km/l"
+                            binding.tabFuel.tvAvgMileageUnit.visibility = View.VISIBLE
                         } else {
-                            binding.tvAvgMileage.text = "--"
-                            binding.tvAvgMileageUnit.text = "km/l"
-                            binding.tvAvgMileageUnit.visibility = View.VISIBLE
+                            binding.tabFuel.tvAvgMileage.text = "--"
+                            binding.tabFuel.tvAvgMileageUnit.text = "km/l"
+                            binding.tabFuel.tvAvgMileageUnit.visibility = View.VISIBLE
                         }
                         if (stats.costPerKm > 0.0) {
-                            binding.tvCostPerKm.text = String.format(Locale.US, "Cost: %s%.2f / km", appSettings.currentCurrencySymbol, stats.costPerKm)
+                            binding.tabFuel.tvCostPerKm.text = String.format(Locale.US, "Cost: %s%.2f / km", appSettings.currentCurrencySymbol, stats.costPerKm)
                         } else {
-                            binding.tvCostPerKm.text = "Cost: -- / km"
+                            binding.tabFuel.tvCostPerKm.text = "Cost: -- / km"
                         }
                     }
                 }
                 launch {
                     fuelLogManager.entries.collectLatest { entries ->
-                        if (binding.scrollFuel.visibility == View.VISIBLE) {
+                        if (binding.tabFuel.root.visibility == View.VISIBLE) {
                             fuelListThemeDirty = false
                             updateFuelList(entries)
                         } else {
@@ -8141,7 +8284,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetTextI18n")
     private fun updateFuelList(entries: List<com.pulsarnav.app.maintenance.FuelEntry>) {
-        binding.layoutFuelList.removeAllViews()
+        binding.tabFuel.layoutFuelList.removeAllViews()
 
         val prompt = FuelEconomyCalculator.evaluateRiderFuelPrompt(
             bikeOdoKm = maintenanceManager.status.value.totalOdometerKm,
@@ -8154,7 +8297,7 @@ class MainActivity : AppCompatActivity() {
             stats = fuelLogManager.stats.value
         )
         if (prompt.type != FuelPromptType.NONE) {
-            val promptView = LayoutInflater.from(this).inflate(R.layout.item_fuel_prompt, binding.layoutFuelList, false)
+            val promptView = LayoutInflater.from(this).inflate(R.layout.item_fuel_prompt, binding.tabFuel.layoutFuelList, false)
             (promptView as? com.google.android.material.card.MaterialCardView)?.let { card ->
                 card.setCardBackgroundColor(currentTheme.subtleColor)
                 card.strokeColor = currentTheme.accentColor
@@ -8180,7 +8323,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-            binding.layoutFuelList.addView(promptView)
+            binding.tabFuel.layoutFuelList.addView(promptView)
         }
 
         if (entries.isEmpty()) {
@@ -8190,12 +8333,12 @@ class MainActivity : AppCompatActivity() {
                 textSize = 13f
                 setPadding(10, 20, 10, 20)
             }
-            binding.layoutFuelList.addView(emptyView)
+            binding.tabFuel.layoutFuelList.addView(emptyView)
             return
         }
         val currSymbol = appSettings.currentCurrencySymbol
         for (entry in entries) {
-            val view = LayoutInflater.from(this).inflate(R.layout.item_fuel, binding.layoutFuelList, false)
+            val view = LayoutInflater.from(this).inflate(R.layout.item_fuel, binding.tabFuel.layoutFuelList, false)
             (view as? com.google.android.material.card.MaterialCardView)?.let { card ->
                 card.setCardBackgroundColor(currentTheme.cardColor)
                 card.strokeColor = currentTheme.cardBorderColor
@@ -8232,7 +8375,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 mileageView.visibility = View.GONE
             }
-            binding.layoutFuelList.addView(view)
+            binding.tabFuel.layoutFuelList.addView(view)
         }
     }
 
@@ -8256,84 +8399,42 @@ class MainActivity : AppCompatActivity() {
 
     private fun showEmergencyMedicalDialog() {
         provideHapticFeedback()
-        val layout = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(48, 20, 48, 10)
-        }
-
         val bloodGroups = arrayOf("O+ Positive", "O- Negative", "A+ Positive", "A- Negative", "B+ Positive", "B- Negative", "AB+ Positive", "AB- Negative")
-        var selectedBloodGroup = appSettings.riderBloodGroup
-        val bloodSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, bloodGroups)
-            val idx = bloodGroups.indexOfFirst { it.equals(selectedBloodGroup, ignoreCase = true) }
-            if (idx >= 0) setSelection(idx)
-            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    selectedBloodGroup = bloodGroups[position]
-                }
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
+        showM3FormBottomSheet(
+            icon = "🩺",
+            title = "Medical & ICE Profile",
+            subtitle = "Attached to Emergency SOS SMS messages and your Home Medical ID",
+            spinnerSpec = M3FormSpinnerSpec(
+                label = "Rider Blood Group",
+                options = bloodGroups,
+                selectedValue = appSettings.riderBloodGroup
+            ),
+            fields = listOf(
+                M3FormFieldSpec("ICE Contact Name / Relation", appSettings.emergencyContactName),
+                M3FormFieldSpec("ICE Phone Number", appSettings.emergencyContactPhone, android.text.InputType.TYPE_CLASS_PHONE),
+                M3FormFieldSpec("Medical Allergies / Notes", appSettings.medicalNotes, minLines = 2)
+            ),
+            primaryLabel = "Save Medical Profile"
+        ) { values, spinnerVal ->
+            appSettings.riderBloodGroup = spinnerVal ?: appSettings.riderBloodGroup
+            appSettings.emergencyContactName = values[0].ifBlank { "Family / ICE" }
+            appSettings.emergencyContactPhone = values[1].ifBlank { "112" }
+            appSettings.medicalNotes = values[2].ifBlank { "No known allergies" }
+            updateEmergencyHomeCard()
+            recordSyncTime()
+            showFeedback("Emergency medical profile saved!")
+            true
         }
-
-        val iceNameInput = createThemedEditText(
-            hintText = "ICE Contact Name / Relation",
-            initialText = appSettings.emergencyContactName
-        )
-        val icePhoneInput = createThemedEditText(
-            hintText = "ICE Phone Number",
-            initialText = appSettings.emergencyContactPhone,
-            inputTypeFlags = android.text.InputType.TYPE_CLASS_PHONE
-        )
-        val notesInput = createThemedEditText(
-            hintText = "Medical Allergies / Conditions",
-            initialText = appSettings.medicalNotes
-        ).apply {
-            minLines = 2
-        }
-
-        fun addField(label: String, field: View) {
-            val tv = TextView(this).apply {
-                text = label
-                setTextColor(currentTheme.textTertiaryColor)
-                textSize = 11f
-                setPadding(0, 8, 0, 4)
-            }
-            layout.addView(tv)
-            layout.addView(field)
-        }
-
-        addField("Rider Blood Group:", bloodSpinner)
-        addField("Emergency Contact Person (ICE):", iceNameInput)
-        addField("Emergency Contact Phone:", icePhoneInput)
-        addField("Medical Allergies / Emergency Notes:", notesInput)
-
-        val scrollView = ScrollView(this).apply { addView(layout) }
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle("Medical & Emergency Profile")
-            .setView(scrollView)
-            .setPositiveButton("Save Profile") { _, _ ->
-                appSettings.riderBloodGroup = selectedBloodGroup
-                appSettings.emergencyContactName = iceNameInput.text.toString().trim().ifBlank { "Family / ICE" }
-                appSettings.emergencyContactPhone = icePhoneInput.text.toString().trim().ifBlank { "112" }
-                appSettings.medicalNotes = notesInput.text.toString().trim().ifBlank { "No known allergies" }
-                updateEmergencyHomeCard()
-                recordSyncTime()
-                provideHapticFeedback()
-                showFeedback("Emergency medical profile saved!")
-            }
-            .setNegativeButton("Cancel", null)
-            .show()
     }
 
     private fun updateEmergencyHomeCard() {
         val blood = if (appSettings.riderBloodGroup.isNotBlank() && appSettings.riderBloodGroup != "Not Specified") "${appSettings.riderBloodGroup}" else "Blood Group --"
-        binding.tvBloodGroupBadge.text = blood
+        binding.tabCockpit.tvBloodGroupBadge.text = blood
         val icePhone = appSettings.emergencyContactPhone
-        binding.tvEmergencyContactName.text = if (icePhone.isNotBlank()) "ICE: $icePhone" else "ICE: Not Configured"
+        binding.tabCockpit.tvEmergencyContactName.text = if (icePhone.isNotBlank()) "ICE: $icePhone" else "ICE: Not Configured"
         val iceName = appSettings.emergencyContactName
         val med = appSettings.medicalNotes
-        binding.tvEmergencyMedicalNotes.text = when {
+        binding.tabCockpit.tvEmergencyMedicalNotes.text = when {
             iceName.isNotBlank() && med.isNotBlank() -> "$iceName • $med"
             iceName.isNotBlank() -> iceName
             med.isNotBlank() -> med

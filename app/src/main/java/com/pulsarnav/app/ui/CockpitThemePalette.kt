@@ -45,23 +45,23 @@ private data class AccentSpec(
 object CockpitThemePalette {
 
     private val LIGHT_SURFACE = SurfacePalette(
-        backgroundColor = Color.parseColor("#F4F5F8"),
+        backgroundColor = Color.parseColor("#F5F6FA"),
         surfaceColor = Color.parseColor("#FFFFFF"),
         cardColor = Color.parseColor("#FFFFFF"),
-        cardBorderColor = Color.parseColor("#E2E8F0"),
-        textPrimaryColor = Color.parseColor("#0F172A"),
-        textSecondaryColor = Color.parseColor("#475569"),
-        textTertiaryColor = Color.parseColor("#64748B")
+        cardBorderColor = Color.parseColor("#E1E5EE"),
+        textPrimaryColor = Color.parseColor("#111318"),
+        textSecondaryColor = Color.parseColor("#464B58"),
+        textTertiaryColor = Color.parseColor("#646B7A")
     )
 
     private val DARK_SURFACE = SurfacePalette(
-        backgroundColor = Color.parseColor("#131215"),
-        surfaceColor = Color.parseColor("#1C1B20"),
-        cardColor = Color.parseColor("#222128"),
-        cardBorderColor = Color.parseColor("#32303B"),
-        textPrimaryColor = Color.parseColor("#F7F7F8"),
-        textSecondaryColor = Color.parseColor("#A5A4AF"),
-        textTertiaryColor = Color.parseColor("#9896A4")
+        backgroundColor = Color.parseColor("#111217"),
+        surfaceColor = Color.parseColor("#181920"),
+        cardColor = Color.parseColor("#1F2028"),
+        cardBorderColor = Color.parseColor("#313340"),
+        textPrimaryColor = Color.parseColor("#F4F5F8"),
+        textSecondaryColor = Color.parseColor("#A8AAB8"),
+        textTertiaryColor = Color.parseColor("#8E91A2")
     )
 
     private val AMOLED_DARK_SURFACE = SurfacePalette(

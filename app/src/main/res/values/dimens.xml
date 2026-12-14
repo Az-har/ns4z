@@ -1,16 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Card Uniform Metrics -->
-    <dimen name="card_corner_radius">18dp</dimen>
-    <dimen name="card_corner_radius_small">14dp</dimen>
+    <!-- M3 Card Uniform Metrics -->
+    <dimen name="card_corner_radius">20dp</dimen>
+    <dimen name="card_corner_radius_small">16dp</dimen>
     <dimen name="card_stroke_width">1dp</dimen>
     <dimen name="card_padding">16dp</dimen>
     <dimen name="card_margin_bottom">12dp</dimen>
 
     <!-- Button Heights & Dimensions -->
-    <dimen name="btn_height_primary">50dp</dimen>
+    <dimen name="btn_height_primary">52dp</dimen>
     <dimen name="btn_height_secondary">48dp</dimen>
     <dimen name="btn_height_compact">44dp</dimen>
-    <dimen name="btn_corner_radius">14dp</dimen>
-    <dimen name="btn_corner_radius_compact">10dp</dimen>
+    <dimen name="btn_corner_radius">16dp</dimen>
+    <dimen name="btn_corner_radius_compact">12dp</dimen>
 </resources>

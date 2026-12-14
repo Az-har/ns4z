@@ -1,17 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Claude Aesthetic Deep Obsidian Palette (Dark Mode) -->
-    <color name="background">#131215</color>
-    <color name="surface">#1C1B20</color>
-    <color name="surface_card">#222128</color>
-    <color name="surface_elevated">#2A2832</color>
-    <color name="surface_border">#32303B</color>
-    <color name="surface_border_subtle">#26252F</color>
+    <!-- Material 3 Tonal Obsidian Palette (Dark Mode) -->
+    <color name="background">#111217</color>
+    <color name="surface">#181920</color>
+    <color name="surface_card">#1F2028</color>
+    <color name="surface_elevated">#272934</color>
+    <color name="surface_border">#313340</color>
+    <color name="surface_border_subtle">#262833</color>
 
     <!-- Typography Hierarchy (Dark Mode) -->
-    <color name="text_primary">#F7F7F8</color>
-    <color name="text_secondary">#A5A4AF</color>
-    <color name="text_tertiary">#9896A4</color>
+    <color name="text_primary">#F4F5F8</color>
+    <color name="text_secondary">#A8AAB8</color>
+    <color name="text_tertiary">#8E91A2</color>
 
     <!-- Status Accents (Dark Mode) -->
     <color name="status_connected">#22C55E</color>

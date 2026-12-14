@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Daylight Surface Palette (Default / Light Mode) -->
-    <color name="background">#F4F5F8</color>
+    <!-- Daylight M3 Tonal Surface Palette (Light Mode) -->
+    <color name="background">#F5F6FA</color>
     <color name="surface">#FFFFFF</color>
     <color name="surface_card">#FFFFFF</color>
-    <color name="surface_elevated">#EAECEF</color>
-    <color name="surface_border">#E2E8F0</color>
-    <color name="surface_border_subtle">#CBD5E1</color>
+    <color name="surface_elevated">#EEF1F6</color>
+    <color name="surface_border">#E1E5EE</color>
+    <color name="surface_border_subtle">#CFD6E3</color>
 
     <!-- Pulsar Glossy Wine Red Color System -->
     <color name="wine_red">#9E1B32</color>
@@ -29,9 +29,9 @@
     <color name="blue_primary">#0284C7</color>
 
     <!-- Typography Hierarchy (Default / Light Mode) -->
-    <color name="text_primary">#0F172A</color>
-    <color name="text_secondary">#475569</color>
-    <color name="text_tertiary">#64748B</color>
+    <color name="text_primary">#111318</color>
+    <color name="text_secondary">#464B58</color>
+    <color name="text_tertiary">#646B7A</color>
 
     <!-- Status Accents (Light Mode Defaults; Dark Mode in values-night) -->
     <color name="status_connected">#16A34A</color>

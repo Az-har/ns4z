@@ -31,6 +31,7 @@
         <item name="colorOnSurface">@color/text_primary</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_secondary</item>
+        <item name="dialogCornerRadius">24dp</item>
         <item name="buttonBarPositiveButtonStyle">@style/ObsidianDialogButton</item>
         <item name="buttonBarNegativeButtonStyle">@style/ObsidianDialogButtonSecondary</item>
         <item name="buttonBarNeutralButtonStyle">@style/ObsidianDialogButtonSecondary</item>

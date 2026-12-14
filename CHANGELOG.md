@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.32] - 2026-12-15
+
+### Improved & Refactored
+- **Material 3 UI 3 Facelift, Modular Tab Split & Personal Rebranding**:
+  - **Modular Tab Layouts (`tab_cockpit.xml`, `tab_fuel.xml`, `tab_support.xml`, `tab_settings.xml`, `activity_main.xml`)**: Split the 4,963-line `activity_main.xml` (previously at 252/255 ViewBinding constructor IDs) cleanly into dedicated per-tab `<include>` layouts, shrinking `activity_main.xml` to 217 lines (17 IDs) and eliminating ViewBinding parameter ceiling risk.
+  - **M3 Tonal Surfaces & Geometry (`colors.xml`, `values-night/colors.xml`, `dimens.xml`, `themes.xml`, `CockpitThemePalette.kt`)**: Refined Light and Dark tonal surface hierarchies, standardized M3 card (`20dp`/`16dp`), button (`16dp`/`12dp`), and dialog (`24dp`) radii.
+  - **Shared Material 3 Bottom Sheets (`bottom_sheet_m3_form.xml`, `bottom_sheet_m3_info.xml`, `MainActivity.kt`)**: Replaced raw AlertDialogs across Bike Details, Rider Profile, Medical & ICE Profile, Petrol Rate, Reject-SMS Template, RSA Dialer, Bike Handbook, Support Issues, and Service Target pickers with unified Material 3 Bottom Sheets (`showM3FormBottomSheet`, `showM3InfoBottomSheet`).
+  - **Personal Brand Edition (`Az-har Edition`)**: Updated Rider Profile subtitle, Account version header (`PulsarNav • Az-har Edition`), and About/License card attribution to `Az-har • MIT`.
+
+---
+
 ## [1.3.31] - 2026-12-15
 
 ### Improved & Added
