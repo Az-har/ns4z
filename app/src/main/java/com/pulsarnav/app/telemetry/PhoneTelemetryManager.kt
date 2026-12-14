@@ -9,8 +9,6 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.telephony.PhoneStateListener
 import android.telephony.SignalStrength
 import android.telephony.TelephonyCallback
@@ -32,7 +30,6 @@ class PhoneTelemetryManager private constructor(private val context: Context) {
 
     companion object {
         private const val TAG = "PhoneTelemetry"
-        private const val HEARTBEAT_INTERVAL_MS = 20_000L
 
         @SuppressLint("StaticFieldLeak")
         @Volatile
@@ -46,7 +43,6 @@ class PhoneTelemetryManager private constructor(private val context: Context) {
     }
 
     private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
-    private val mainHandler = Handler(Looper.getMainLooper())
     private val bleManager get() = BajajBleManager.getInstance(context)
 
     private val _telemetryState = MutableStateFlow(TelemetryState())
@@ -54,7 +50,6 @@ class PhoneTelemetryManager private constructor(private val context: Context) {
 
     private var isReceiverRegistered = false
     private var isSignalListenerRegistered = false
-    private var isHeartbeatRunning = false
     private var registeredTelephonyCallback: Any? = null
     @Suppress("DEPRECATION")
     private var registeredPhoneStateListener: PhoneStateListener? = null
@@ -72,21 +67,16 @@ class PhoneTelemetryManager private constructor(private val context: Context) {
                     batteryPercent = pct,
                     isCharging = charging
                 )
-                _telemetryState.value = updated
-                pushTelemetryToCluster()
+                if (updated != _telemetryState.value) {
+                    _telemetryState.value = updated
+                    pushTelemetryToCluster()
+                }
             }
         }
     }
 
-    private val heartbeatRunnable = object : Runnable {
-        override fun run() {
-            pushTelemetryToCluster()
-            mainHandler.postDelayed(this, HEARTBEAT_INTERVAL_MS)
-        }
-    }
-
     fun initialize() {
-        // Register Battery Receiver once
+        // Register Battery Receiver once (event-driven sticky broadcast delivers current level)
         if (!isReceiverRegistered) {
             val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
             ContextCompat.registerReceiver(context, batteryReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
@@ -97,17 +87,9 @@ class PhoneTelemetryManager private constructor(private val context: Context) {
         if (!isSignalListenerRegistered) {
             setupSignalListener()
         }
-
-        // Start periodic sync heartbeat once
-        if (!isHeartbeatRunning) {
-            isHeartbeatRunning = true
-            mainHandler.post(heartbeatRunnable)
-        }
     }
 
     fun release() {
-        mainHandler.removeCallbacks(heartbeatRunnable)
-        isHeartbeatRunning = false
         if (isReceiverRegistered) {
             try {
                 context.unregisterReceiver(batteryReceiver)
@@ -142,8 +124,11 @@ class PhoneTelemetryManager private constructor(private val context: Context) {
                 val callback = object : TelephonyCallback(), TelephonyCallback.SignalStrengthsListener {
                     override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
                         val bars = (signalStrength.level + 1).coerceIn(0, 5)
-                        _telemetryState.value = _telemetryState.value.copy(signalBars = bars)
-                        pushTelemetryToCluster()
+                        val prev = _telemetryState.value
+                        if (prev.signalBars != bars) {
+                            _telemetryState.value = prev.copy(signalBars = bars)
+                            pushTelemetryToCluster()
+                        }
                     }
                 }
                 telephonyManager?.registerTelephonyCallback(context.mainExecutor, callback)
@@ -155,8 +140,11 @@ class PhoneTelemetryManager private constructor(private val context: Context) {
                     override fun onSignalStrengthsChanged(signalStrength: SignalStrength?) {
                         val level = signalStrength?.level ?: 3
                         val bars = (level + 1).coerceIn(0, 5)
-                        _telemetryState.value = _telemetryState.value.copy(signalBars = bars)
-                        pushTelemetryToCluster()
+                        val prev = _telemetryState.value
+                        if (prev.signalBars != bars) {
+                            _telemetryState.value = prev.copy(signalBars = bars)
+                            pushTelemetryToCluster()
+                        }
                     }
                 }
                 @Suppress("DEPRECATION")

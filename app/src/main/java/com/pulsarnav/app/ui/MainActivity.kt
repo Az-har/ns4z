@@ -136,6 +136,7 @@ class MainActivity : AppCompatActivity() {
     private var activeGloveboxView: View? = null
     private var activeServiceHistoryDialog: AlertDialog? = null
     private var roundaboutTestState = 0
+    private var lastRenderedBikesSignature: String? = null
     @Volatile
     private var pendingCastDestinationQuery: String? = null
     private val documentPicker = registerForActivityResult(
@@ -354,6 +355,8 @@ class MainActivity : AppCompatActivity() {
         updateBikeInfoDisplay()
         updateDocumentsSummary()
         updateServiceHistorySummary()
+        lastRenderedBikesSignature = null
+        updateDeviceList(bleManager.discoveredBikes.value)
         updateNavAppSelectionUi()
         updateHeroRangeDisplay()
         updateBikeIssuesSummary()
@@ -3086,6 +3089,7 @@ class MainActivity : AppCompatActivity() {
         binding.scrollSupport.setBackgroundColor(theme.backgroundColor)
         binding.scrollSettings.setBackgroundColor(theme.backgroundColor)
         binding.viewTopDivider.setBackgroundColor(theme.cardBorderColor)
+        binding.rootLayout.findViewWithTag<View>("bottom_divider")?.setBackgroundColor(theme.cardBorderColor)
         binding.tvTopBarTitle.setTextColor(theme.textPrimaryColor)
 
         // Appearance Mode Buttons
@@ -3300,8 +3304,11 @@ class MainActivity : AppCompatActivity() {
         binding.tvActiveNavTripSummary.setTextColor(theme.textSecondaryColor)
         binding.tvActiveNavStatusBadge.setTextColor(theme.accentColor)
         binding.tvActiveNavStatusBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.btnActiveNavReroute.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
         binding.btnActiveNavReroute.setTextColor(theme.textSecondaryColor)
-        binding.btnActiveNavStop.setTextColor(theme.primaryColor)
+        binding.btnActiveNavStop.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.btnActiveNavStop.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.btnActiveNavStop.setTextColor(theme.accentColor)
 
         // Emergency Assistance Card
         binding.tvEmergencyBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
@@ -3444,10 +3451,19 @@ class MainActivity : AppCompatActivity() {
             binding.tvPacketDecoded,
             binding.tvWhatsAppAlertBanner,
             binding.tvClusterActionStatus,
+            binding.layoutEmergencyRiderInfo,
             binding.labsTftDebug.tvBleDiagBanner,
             binding.labsTftDebug.tvTftDbgTouchInfo,
             binding.labsTftDebug.scrollDebugLogs
-        ).forEach { applyRoundedSurfaceBox(it, innerBoxFill, innerBoxStroke, 10f) }
+        ).forEach { applyRoundedSurfaceBox(it, innerBoxFill, innerBoxStroke, 12f) }
+        (binding.viewTopConnectionDot.parent as? View)?.let { pill ->
+            applyRoundedSurfaceBox(pill, theme.cardColor, theme.cardBorderColor, 100f)
+        }
+        binding.cardConnection.findViewWithTag<View>("connection_icon_badge")?.let { badge ->
+            applyRoundedSurfaceBox(badge, theme.subtleColor, theme.borderColor, 12f)
+        }
+        binding.cardConnection.findViewWithTag<ImageView>("connection_icon_img")?.imageTintList =
+            ColorStateList.valueOf(theme.accentColor)
 
         binding.tvPacketHex.setTextColor(theme.textSecondaryColor)
         binding.tvPacketDecoded.setTextColor(theme.textSecondaryColor)
@@ -3544,6 +3560,8 @@ class MainActivity : AppCompatActivity() {
             fuelListThemeDirty = true
         }
 
+        lastRenderedBikesSignature = null
+        updateDeviceList(bleManager.discoveredBikes.value)
         updateNavAppSelectionUi()
         updateHeroRangeDisplay()
         updateBikeIssuesSummary()
@@ -4244,6 +4262,8 @@ class MainActivity : AppCompatActivity() {
         updateBikeInfoDisplay()
         updateDocumentsSummary()
         updateServiceHistorySummary()
+        lastRenderedBikesSignature = null
+        updateDeviceList(bleManager.discoveredBikes.value)
         updateNavAppSelectionUi()
         updateHeroRangeDisplay()
         updateBikeIssuesSummary()
@@ -4960,13 +4980,16 @@ class MainActivity : AppCompatActivity() {
             btn.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
             btn.strokeWidth = 0
             btn.setTextColor(theme.onPrimaryColor)
+            btn.iconTint = ColorStateList.valueOf(theme.onPrimaryColor)
         }
 
         fun styleSecondary(btn: MaterialButton, subtleHighlight: Boolean) {
             btn.backgroundTintList = ColorStateList.valueOf(if (subtleHighlight) theme.subtleColor else theme.cardColor)
             btn.strokeWidth = dpToPx(1)
             btn.strokeColor = ColorStateList.valueOf(if (subtleHighlight) theme.primaryColor else theme.borderColor)
-            btn.setTextColor(if (subtleHighlight) theme.accentColor else theme.textPrimaryColor)
+            val fg = if (subtleHighlight) theme.accentColor else theme.textPrimaryColor
+            btn.setTextColor(fg)
+            btn.iconTint = ColorStateList.valueOf(if (subtleHighlight) theme.accentColor else theme.textSecondaryColor)
         }
 
         if (selectedMode == AppSettings.NAV_MODE_BLUETOOTH) {
@@ -5368,7 +5391,7 @@ class MainActivity : AppCompatActivity() {
                         binding.btnScan.text = "Scan"
                         binding.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
                         binding.btnScan.setTextColor(currentTheme.onPrimaryColor)
-                        binding.layoutDeviceList.visibility = View.VISIBLE
+                        binding.layoutDeviceList.visibility = if (bleManager.discoveredBikes.value.isNotEmpty()) View.VISIBLE else View.GONE
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_disconnected)
                         binding.tvTopConnectionStatus.text = "OFFLINE"
@@ -5385,7 +5408,7 @@ class MainActivity : AppCompatActivity() {
                         binding.btnScan.text = "Stop"
                         binding.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
                         binding.btnScan.setTextColor(currentTheme.onPrimaryColor)
-                        binding.layoutDeviceList.visibility = View.VISIBLE
+                        binding.layoutDeviceList.visibility = if (bleManager.discoveredBikes.value.isNotEmpty()) View.VISIBLE else View.GONE
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_scanning)
                         binding.tvTopConnectionStatus.text = "SEARCHING"
@@ -6545,7 +6568,7 @@ class MainActivity : AppCompatActivity() {
         val etInput = sheetView.findViewById<EditText>(R.id.etNavDestination)
         val ivClear = sheetView.findViewById<ImageView>(R.id.ivNavClearInput)
         val ivDismiss = sheetView.findViewById<ImageView>(R.id.ivDismissNavHub)
-        val cardPreview = sheetView.findViewById<View>(R.id.cardNavPreview)
+        val cardPreview = sheetView.findViewById<MaterialCardView>(R.id.cardNavPreview)
         val pbResolving = sheetView.findViewById<ProgressBar>(R.id.pbNavResolving)
         val tvPreviewTitle = sheetView.findViewById<TextView>(R.id.tvNavPreviewTitle)
         val tvPreviewStats = sheetView.findViewById<TextView>(R.id.tvNavPreviewStats)
@@ -6554,6 +6577,40 @@ class MainActivity : AppCompatActivity() {
         val btnScreenMirror = sheetView.findViewById<MaterialButton>(R.id.btnStartScreenMirrorRoute)
         val btnStop = sheetView.findViewById<MaterialButton>(R.id.btnStopTftRoute)
         val layoutRecentList = sheetView.findViewById<LinearLayout>(R.id.layoutRecentList)
+
+        val theme = currentTheme
+        sheetView.findViewById<View>(R.id.layoutNavHubRoot)?.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            val r = dpToPx(24).toFloat()
+            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            setColor(theme.surfaceColor)
+            setStroke(dpToPx(1), theme.cardBorderColor)
+        }
+        sheetView.findViewById<ImageView>(R.id.ivNavHubIcon)?.apply {
+            backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+            imageTintList = ColorStateList.valueOf(theme.accentColor)
+        }
+        sheetView.findViewById<View>(R.id.layoutNavSearchBox)?.background = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpToPx(14).toFloat()
+            setColor(theme.cardColor)
+            setStroke(dpToPx(1), theme.cardBorderColor)
+        }
+        etInput.setTextColor(theme.textPrimaryColor)
+        etInput.setHintTextColor(theme.textSecondaryColor)
+        cardPreview.setCardBackgroundColor(theme.cardColor)
+        cardPreview.strokeColor = theme.cardBorderColor
+        btnStart.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
+        btnStart.setTextColor(theme.onPrimaryColor)
+        btnStart.iconTint = ColorStateList.valueOf(theme.onPrimaryColor)
+        btnMaps.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+        btnMaps.setTextColor(theme.textPrimaryColor)
+        btnMaps.iconTint = ColorStateList.valueOf(theme.textSecondaryColor)
+        btnScreenMirror.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+        btnScreenMirror.setTextColor(theme.textSecondaryColor)
+        btnScreenMirror.iconTint = ColorStateList.valueOf(theme.textSecondaryColor)
+        btnStop.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        btnStop.setTextColor(theme.accentColor)
 
         ivDismiss.setOnClickListener { dialog.dismiss() }
 
@@ -6830,13 +6887,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateDeviceList(bikes: List<DiscoveredBike>) {
+        val signature = if (bikes.isEmpty()) "" else bikes.joinToString("|") { "${it.address}:${it.name}:${it.rssi}" }
+        if (signature == lastRenderedBikesSignature) {
+            return
+        }
+        lastRenderedBikesSignature = signature
         binding.layoutDeviceList.removeAllViews()
+        binding.layoutDeviceList.visibility = if (bikes.isNotEmpty()) View.VISIBLE else View.GONE
         for (bike in bikes) {
             val itemView = LayoutInflater.from(this).inflate(R.layout.item_device, binding.layoutDeviceList, false)
-            itemView.findViewById<TextView>(R.id.tvDeviceName).text = bike.name
-            itemView.findViewById<TextView>(R.id.tvDeviceAddress).text = "${bike.address}  •  ${bike.rssi} dBm"
-            itemView.findViewById<MaterialButton>(R.id.btnConnectDevice).setOnClickListener {
-                bleManager.connect(bike.device)
+            (itemView as? MaterialCardView)?.apply {
+                setCardBackgroundColor(currentTheme.cardColor)
+                strokeColor = currentTheme.cardBorderColor
+            }
+            itemView.findViewById<TextView>(R.id.tvDeviceName).apply {
+                text = bike.name
+                setTextColor(currentTheme.textPrimaryColor)
+            }
+            itemView.findViewById<TextView>(R.id.tvDeviceAddress).apply {
+                text = "${bike.address}  •  ${bike.rssi} dBm"
+                setTextColor(currentTheme.textSecondaryColor)
+            }
+            itemView.findViewById<MaterialButton>(R.id.btnConnectDevice).apply {
+                backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
+                setTextColor(currentTheme.onPrimaryColor)
+                setOnClickListener {
+                    bleManager.connect(bike.device)
+                }
             }
             binding.layoutDeviceList.addView(itemView)
         }

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.28] - 2026-12-14
+
+### UI Overhaul
+- **Top Bar, Cockpit Connection & Bottom Navigation Polish (`activity_main.xml`, `dimens.xml`, `MainActivity.kt`)**:
+  - Wrapped top bar connection indicator in a themed rounded pill (`llTopStatusPill`) with aligned warning chips (`BT OFF`, `GPS OFF`, `PERMS`) and a compact pill `SOS` button.
+  - Added a themed motorcycle icon badge (`flConnectionIcon`) to `cardConnection`, unified `18dp`/`14dp` radii across cards/buttons, added tabular numerals (`fontFeatureSettings="tnum"`) on DTE, Odometer, Avg Mileage, and Total Investment metrics, and added a bottom hairline divider (`viewBottomDivider`) above `bottomNav`.
+  - Upgraded the 3 cluster mode selector buttons (`1) Bluetooth Mapping`, `2) TFT Mapping (Default)`, `3) Screen Mirroring`) and active navigation action buttons (`Reroute`, `Stop Route`) to uniform Material 3 height/insets with themed icons.
+  - Fixed Light/Dark/Custom RGB theming gaps on `item_device.xml` (`Pair` button text contrast `@color/on_primary`), `layoutEmergencyRiderInfo`, `bottom_sheet_navigation_hub.xml`, and replaced stale placeholder text on Nearby Petrol Pumps.
+
+### Battery & General Optimization
+- **Eliminated Idle CPU WakeLocks (`BikeBleForegroundService.kt`)**:
+  - Replaced unconditional 12-hour `PARTIAL_WAKE_LOCK` acquisition on service start with state-driven `updateWakeLock()`, holding the lock only while Wi-Fi Mirroring, MediaProjection Cast, or active Open TFT Map Location tracking is running, and releasing immediately on idle/BLE-only standby while keeping screen-off TFT Wi-Fi lock-proof.
+- **Reduced Background BLE Radio & Main-Looper Wakeups (`BajajBleManager.kt`, `PhoneTelemetryManager.kt`, `CallManager.kt`, `RideTracker.kt`)**:
+  - Switched background BLE auto-connect scanning (`!isManualScan`) from 100%-duty `SCAN_MODE_LOW_LATENCY` to `SCAN_MODE_BALANCED` while keeping `SCAN_MODE_LOW_LATENCY` for explicit manual scans.
+  - Removed `PhoneTelemetryManager`'s redundant 20-second Main-Looper wake timer (`heartbeatRunnable`) and guarded listeners against no-op `TelemetryState` updates (battery & signal already push immediately on change alongside `BajajBleManager`'s 5-second connected heartbeat).
+  - Eliminated blank vertical gaps and redundant XML view re-inflations in `updateDeviceList()`, cached `AppSettings` in `BajajBleManager`, and daemonized background executor threads.
+
+---
+
 ## [1.3.27] - 2026-12-14
 
 ### Improved & Overhauled

@@ -33,27 +33,37 @@
                 android:letterSpacing="-0.02"
                 android:text="PulsarNav"
                 android:textColor="@color/text_primary"
-                android:textSize="22sp"
+                android:textSize="21sp"
                 android:textStyle="bold" />
 
-            <View
-                android:id="@+id/viewTopConnectionDot"
-                android:layout_width="8dp"
-                android:layout_height="8dp"
-                android:layout_marginStart="10dp"
-                android:background="@drawable/circle_dot"
-                android:backgroundTint="@color/status_disconnected" />
-
-            <TextView
-                android:id="@+id/tvTopConnectionStatus"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="5dp"
-                android:letterSpacing="0.08"
-                android:text="OFFLINE"
-                android:textColor="@color/text_tertiary"
-                android:textSize="9sp"
-                android:textStyle="bold" />
+                android:layout_marginStart="10dp"
+                android:background="@drawable/pill_badge"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="9dp"
+                android:paddingVertical="4dp">
+
+                <View
+                    android:id="@+id/viewTopConnectionDot"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:background="@drawable/circle_dot"
+                    android:backgroundTint="@color/status_disconnected" />
+
+                <TextView
+                    android:id="@+id/tvTopConnectionStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:letterSpacing="0.06"
+                    android:text="OFFLINE"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
 
             <!-- Non-blocking Hardware Readiness Clues (Bluetooth & GPS status) -->
             <HorizontalScrollView
@@ -72,8 +82,8 @@
                     <TextView
                         android:id="@+id/chipBtWarning"
                         android:layout_width="wrap_content"
-                        android:layout_height="28dp"
-                        android:minHeight="44dp"
+                        android:layout_height="30dp"
+                        android:minHeight="30dp"
                         android:layout_marginEnd="6dp"
                         android:background="@drawable/pill_badge"
                         android:clickable="true"
@@ -91,8 +101,8 @@
                     <TextView
                         android:id="@+id/chipGpsWarning"
                         android:layout_width="wrap_content"
-                        android:layout_height="28dp"
-                        android:minHeight="44dp"
+                        android:layout_height="30dp"
+                        android:minHeight="30dp"
                         android:background="@drawable/pill_badge"
                         android:clickable="true"
                         android:focusable="true"
@@ -109,8 +119,8 @@
                     <TextView
                         android:id="@+id/chipPermWarning"
                         android:layout_width="wrap_content"
-                        android:layout_height="28dp"
-                        android:minHeight="44dp"
+                        android:layout_height="30dp"
+                        android:minHeight="30dp"
                         android:layout_marginStart="6dp"
                         android:background="@drawable/pill_badge"
                         android:clickable="true"
@@ -132,17 +142,20 @@
             android:id="@+id/btnTopSos"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:minHeight="44dp"
+            android:layout_height="36dp"
+            android:minHeight="36dp"
+            android:minWidth="0dp"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
             android:backgroundTint="@color/wine_red_subtle"
             android:letterSpacing="0.04"
-            android:paddingHorizontal="16dp"
+            android:paddingHorizontal="14dp"
             android:paddingVertical="0dp"
             android:text="SOS"
             android:textColor="@color/wine_red_light"
-            android:textSize="13sp"
+            android:textSize="12sp"
             android:textStyle="bold"
-            app:cornerRadius="22dp"
+            app:cornerRadius="18dp"
             app:strokeColor="@color/wine_red_border"
             app:strokeWidth="1dp" />
     </LinearLayout>
@@ -160,7 +173,8 @@
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:layout_above="@id/bottomNav"
-        android:layout_below="@id/viewTopDivider">
+        android:layout_below="@id/viewTopDivider"
+        android:layout_marginBottom="1dp">
 
         <!-- ==================== TAB 1: HOME / COCKPIT ==================== -->
         <androidx.core.widget.NestedScrollView
@@ -218,6 +232,9 @@
                                 style="@style/Widget.Material3.Button.TonalButton"
                                 android:layout_width="wrap_content"
                                 android:layout_height="32dp"
+                                android:minHeight="32dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
                                 android:backgroundTint="@color/surface_elevated"
                                 android:letterSpacing="0.02"
                                 android:paddingHorizontal="12dp"
@@ -270,6 +287,7 @@
                                         android:id="@+id/tvProjectedRange"
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
+                                        android:fontFeatureSettings="tnum"
                                         android:letterSpacing="-0.03"
                                         android:text="--"
                                         android:textColor="@color/text_primary"
@@ -338,6 +356,7 @@
                                         android:id="@+id/tvHomeOdometer"
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
+                                        android:fontFeatureSettings="tnum"
                                         android:letterSpacing="-0.03"
                                         android:text="0.0"
                                         android:textColor="@color/text_primary"
@@ -447,12 +466,20 @@
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
-                            <View
-                                android:id="@+id/viewStatusDot"
-                                android:layout_width="14dp"
-                                android:layout_height="14dp"
-                                android:background="@drawable/circle_dot"
-                                android:backgroundTint="@color/status_disconnected" />
+                            <FrameLayout
+                                android:layout_width="42dp"
+                                android:layout_height="42dp"
+                                android:background="@drawable/rounded_box"
+                                android:tag="connection_icon_badge">
+
+                                <ImageView
+                                    android:layout_width="22dp"
+                                    android:layout_height="22dp"
+                                    android:layout_gravity="center"
+                                    android:src="@drawable/ic_motorcycle"
+                                    android:tag="connection_icon_img"
+                                    app:tint="@color/wine_red_light" />
+                            </FrameLayout>
 
                             <LinearLayout
                                 android:layout_width="0dp"
@@ -461,15 +488,30 @@
                                 android:layout_weight="1"
                                 android:orientation="vertical">
 
-                                <TextView
-                                    android:id="@+id/tvConnectionStatus"
+                                <LinearLayout
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:letterSpacing="-0.01"
-                                    android:text="Disconnected"
-                                    android:textColor="@color/text_primary"
-                                    android:textSize="16sp"
-                                    android:textStyle="bold" />
+                                    android:gravity="center_vertical"
+                                    android:orientation="horizontal">
+
+                                    <View
+                                        android:id="@+id/viewStatusDot"
+                                        android:layout_width="9dp"
+                                        android:layout_height="9dp"
+                                        android:layout_marginEnd="7dp"
+                                        android:background="@drawable/circle_dot"
+                                        android:backgroundTint="@color/status_disconnected" />
+
+                                    <TextView
+                                        android:id="@+id/tvConnectionStatus"
+                                        android:layout_width="wrap_content"
+                                        android:layout_height="wrap_content"
+                                        android:letterSpacing="-0.01"
+                                        android:text="Disconnected"
+                                        android:textColor="@color/text_primary"
+                                        android:textSize="16sp"
+                                        android:textStyle="bold" />
+                                </LinearLayout>
 
                                 <TextView
                                     android:id="@+id/tvSubStatus"
@@ -485,7 +527,10 @@
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnScan"
                                 android:layout_width="wrap_content"
-                                android:layout_height="@dimen/btn_height_compact"
+                                android:layout_height="40dp"
+                                android:minHeight="40dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
                                 android:backgroundTint="@color/wine_red"
                                 android:paddingHorizontal="16dp"
                                 android:paddingVertical="0dp"
@@ -566,11 +611,15 @@
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnConfigureTftWifi"
                                 android:layout_width="wrap_content"
-                                android:layout_height="@dimen/btn_height_compact"
+                                android:layout_height="34dp"
+                                android:minHeight="34dp"
+                                android:minWidth="0dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
                                 android:backgroundTint="@color/surface_elevated"
                                 android:paddingHorizontal="12dp"
                                 android:paddingVertical="0dp"
-                                android:text="Config"
+                                android:text="Wi-Fi Config"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11sp"
                                 android:textStyle="bold"
@@ -609,7 +658,7 @@
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnModeBluetoothMap"
                                 android:layout_width="match_parent"
-                                android:layout_height="44dp"
+                                android:layout_height="@dimen/btn_height_secondary"
                                 android:backgroundTint="@color/surface_elevated"
                                 android:gravity="center_vertical|start"
                                 android:insetTop="0dp"
@@ -617,9 +666,13 @@
                                 android:paddingHorizontal="14dp"
                                 android:text="1) Bluetooth Mapping  •  Google Maps BLE TBT"
                                 android:textColor="@color/text_primary"
-                                android:textSize="12sp"
+                                android:textSize="12.5sp"
                                 android:textStyle="bold"
                                 app:cornerRadius="@dimen/btn_corner_radius"
+                                app:icon="@drawable/ic_navigation"
+                                app:iconGravity="textStart"
+                                app:iconPadding="10dp"
+                                app:iconSize="18dp"
                                 app:strokeColor="@color/surface_border"
                                 app:strokeWidth="1dp" />
 
@@ -627,35 +680,43 @@
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnToggleTftHudMirror"
                                 android:layout_width="match_parent"
-                                android:layout_height="@dimen/btn_height_secondary"
+                                android:layout_height="@dimen/btn_height_primary"
                                 android:layout_marginTop="8dp"
                                 android:backgroundTint="@color/wine_red"
                                 android:gravity="center_vertical|start"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
                                 android:paddingHorizontal="14dp"
-                                android:text="2) TFT Mapping (Default)  •  Open TFT Map (Lock-Proof)"
+                                android:text="2) TFT Mapping (Default)  •  Open TFT Map"
                                 android:textColor="@color/on_primary"
-                                android:textSize="12sp"
+                                android:textSize="13sp"
                                 android:textStyle="bold"
-                                app:cornerRadius="@dimen/btn_corner_radius" />
+                                app:cornerRadius="@dimen/btn_corner_radius"
+                                app:icon="@drawable/ic_motorcycle"
+                                app:iconGravity="textStart"
+                                app:iconPadding="10dp"
+                                app:iconSize="20dp" />
 
                             <!-- 3) Screen Mirroring (Last Option: Google Maps Cast First) -->
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnCastLiveScreen"
                                 android:layout_width="match_parent"
-                                android:layout_height="44dp"
+                                android:layout_height="@dimen/btn_height_secondary"
                                 android:layout_marginTop="8dp"
                                 android:backgroundTint="@color/surface_elevated"
                                 android:gravity="center_vertical|start"
                                 android:insetTop="0dp"
                                 android:insetBottom="0dp"
                                 android:paddingHorizontal="14dp"
-                                android:text="3) Screen Mirroring  •  Google Maps Cast (Opens GMap First)"
+                                android:text="3) Screen Mirroring  •  Google Maps Cast"
                                 android:textColor="@color/text_secondary"
-                                android:textSize="12sp"
+                                android:textSize="12.5sp"
                                 android:textStyle="bold"
                                 app:cornerRadius="@dimen/btn_corner_radius"
+                                app:icon="@drawable/ic_cockpit"
+                                app:iconGravity="textStart"
+                                app:iconPadding="10dp"
+                                app:iconSize="18dp"
                                 app:strokeColor="@color/surface_border"
                                 app:strokeWidth="1dp" />
                         </LinearLayout>
@@ -821,23 +882,39 @@
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnActiveNavReroute"
-                                style="@style/Widget.MaterialComponents.Button.TextButton"
+                                style="@style/Widget.Material3.Button.OutlinedButton"
                                 android:layout_width="wrap_content"
                                 android:layout_height="36dp"
+                                android:minHeight="36dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:paddingHorizontal="14dp"
                                 android:text="Reroute"
                                 android:textColor="@color/text_secondary"
-                                android:textSize="12sp" />
+                                android:textSize="12sp"
+                                android:textStyle="bold"
+                                app:cornerRadius="10dp"
+                                app:strokeColor="@color/surface_border"
+                                app:strokeWidth="1dp" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnActiveNavStop"
-                                style="@style/Widget.MaterialComponents.Button.TextButton"
+                                style="@style/Widget.Material3.Button.TonalButton"
                                 android:layout_width="wrap_content"
                                 android:layout_height="36dp"
+                                android:minHeight="36dp"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
                                 android:layout_marginStart="8dp"
+                                android:backgroundTint="@color/wine_red_subtle"
+                                android:paddingHorizontal="14dp"
                                 android:text="Stop Route"
                                 android:textColor="@color/wine_red_light"
                                 android:textSize="12sp"
-                                android:textStyle="bold" />
+                                android:textStyle="bold"
+                                app:cornerRadius="10dp"
+                                app:strokeColor="@color/wine_red_border"
+                                app:strokeWidth="1dp" />
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -1240,6 +1317,7 @@
                                         android:id="@+id/tvAvgMileage"
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
+                                        android:fontFeatureSettings="tnum"
                                         android:letterSpacing="-0.03"
                                         android:text="--"
                                         android:textColor="@color/status_connected"
@@ -1309,6 +1387,7 @@
                                         android:id="@+id/tvTotalInvestment"
                                         android:layout_width="wrap_content"
                                         android:layout_height="wrap_content"
+                                        android:fontFeatureSettings="tnum"
                                         android:letterSpacing="-0.03"
                                         android:text="₹0"
                                         android:textColor="@color/text_primary"
@@ -1534,7 +1613,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="11 fuel stations available nearby"
+                                    android:text="Locate nearby 2W fuel stations via Google Maps"
                                     android:textColor="@color/wine_red_light"
                                     android:textSize="12sp"
                                     android:textStyle="bold" />
@@ -4858,6 +4937,13 @@
         </androidx.core.widget.NestedScrollView>
 
     </FrameLayout>
+
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:layout_above="@id/bottomNav"
+        android:background="@color/surface_border_subtle"
+        android:tag="bottom_divider" />
 
     <!-- Ather-Style Glove-Friendly 72dp Bottom Navigation Bar -->
     <com.google.android.material.bottomnavigation.BottomNavigationView
