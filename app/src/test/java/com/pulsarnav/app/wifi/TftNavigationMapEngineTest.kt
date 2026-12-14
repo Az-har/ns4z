@@ -413,4 +413,98 @@ class TftNavigationMapEngineTest {
         )
         assertTrue(snapOffRoute.isRerouteNeeded)
     }
+
+    @Test
+    fun resolveHeadingUpdate_pointsSouthEvenWithoutReportedSpeedOrBearing() {
+        // Fix 0 at start
+        val startLat = 13.08270
+        val startLng = 80.27070
+        val f0 = TftMapMathAndParser.resolveHeadingUpdate(
+            lat = startLat,
+            lng = startLng,
+            timestampMs = 1000L,
+            hasPrevFix = false,
+            prevLat = 0.0,
+            prevLng = 0.0,
+            prevTimestampMs = 0L,
+            prevBearingDeg = 0f,
+            prevHasHeadingLock = false,
+            hasReportedSpeed = false,
+            reportedSpeedMps = 0f,
+            hasReportedBearing = false,
+            reportedBearingDeg = 0f,
+            anchorLat = 0.0,
+            anchorLng = 0.0,
+            anchorTimestampMs = 0L
+        )
+        assertEquals(0f, f0.bearingDeg, 0.1f)
+        assertFalse(f0.hasHeadingLock)
+
+        // Small 2.5m south steps without speed/bearing accumulate against anchor until >= 6m
+        val step1Lat = startLat - 0.0000225 // ~2.5m south
+        val f1 = TftMapMathAndParser.resolveHeadingUpdate(
+            lat = step1Lat,
+            lng = startLng,
+            timestampMs = 2000L,
+            hasPrevFix = true,
+            prevLat = startLat,
+            prevLng = startLng,
+            prevTimestampMs = 1000L,
+            prevBearingDeg = f0.bearingDeg,
+            prevHasHeadingLock = f0.hasHeadingLock,
+            hasReportedSpeed = false,
+            reportedSpeedMps = 0f,
+            hasReportedBearing = true,
+            reportedBearingDeg = 0f,
+            anchorLat = f0.anchorLat,
+            anchorLng = f0.anchorLng,
+            anchorTimestampMs = f0.anchorTimestampMs
+        )
+        assertEquals(startLat, f1.anchorLat, 1e-7)
+
+        // Move to ~7.5m south with bogus reportedBearingDeg = 0f and hasReportedSpeed = false -> must snap to ~180 deg South
+        val step2Lat = startLat - 0.0000675
+        val f2 = TftMapMathAndParser.resolveHeadingUpdate(
+            lat = step2Lat,
+            lng = startLng,
+            timestampMs = 3000L,
+            hasPrevFix = true,
+            prevLat = step1Lat,
+            prevLng = startLng,
+            prevTimestampMs = 2000L,
+            prevBearingDeg = f1.bearingDeg,
+            prevHasHeadingLock = f1.hasHeadingLock,
+            hasReportedSpeed = false,
+            reportedSpeedMps = 0f,
+            hasReportedBearing = true,
+            reportedBearingDeg = 0f,
+            anchorLat = f1.anchorLat,
+            anchorLng = f1.anchorLng,
+            anchorTimestampMs = f1.anchorTimestampMs
+        )
+        assertTrue(f2.hasHeadingLock)
+        assertEquals(180f, f2.bearingDeg, 2.0f)
+        assertTrue(f2.speedKmh > 10f)
+
+        // When riding East (~90 deg) with valid GPS bearing, must track East immediately and ignore 1m stationary jitter
+        val f3 = TftMapMathAndParser.resolveHeadingUpdate(
+            lat = step2Lat,
+            lng = startLng + 0.00010,
+            timestampMs = 4000L,
+            hasPrevFix = true,
+            prevLat = step2Lat,
+            prevLng = startLng,
+            prevTimestampMs = 3000L,
+            prevBearingDeg = f2.bearingDeg,
+            prevHasHeadingLock = f2.hasHeadingLock,
+            hasReportedSpeed = true,
+            reportedSpeedMps = 12f,
+            hasReportedBearing = true,
+            reportedBearingDeg = 90f,
+            anchorLat = f2.anchorLat,
+            anchorLng = f2.anchorLng,
+            anchorTimestampMs = f2.anchorTimestampMs
+        )
+        assertTrue(f3.bearingDeg in 85f..120f)
+    }
 }

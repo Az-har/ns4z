@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.26] - 2026-12-14
+
+### Fixed
+- **TFT Live Map Bike Cursor Stuck Pointing North (`TftNavigationMapEngine.kt`)**:
+  - Fixed `onNewLocation(...)` getting stuck at `bearingDeg = 0°` (North) whenever GPS/Network fixes omitted `hasSpeed()`/`hasBearing()`, reported `bearing = 0f` as an unset placeholder, or moved `< 5 m` between 1-second updates.
+  - Added displacement-anchored course resolution (`resolveHeadingUpdate` with a `6 m` accumulated anchor and distance/time fallback speed) so riding South/East/West immediately locks the bike arrow icon and Heading-Up rotation onto the actual direction of travel without filtering or dropping any location fixes.
+  - Passed a single snapshot `cursorBearingDeg` into `drawMapTilesAndRoute(...)` and reset heading lock state cleanly on `stopLocationTracking()`.
+
+---
+
 ## [1.3.25] - 2026-12-04
 
 ### Optimized & Upgraded

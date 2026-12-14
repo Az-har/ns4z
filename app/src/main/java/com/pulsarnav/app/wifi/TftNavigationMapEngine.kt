@@ -155,11 +155,139 @@ data class TftLiveMapUiState(
     val statusMessage: String = ""
 )
 
+data class ResolvedHeadingUpdate(
+    val bearingDeg: Float,
+    val speedKmh: Float,
+    val hasHeadingLock: Boolean,
+    val anchorLat: Double,
+    val anchorLng: Double,
+    val anchorTimestampMs: Long
+)
+
 object TftMapMathAndParser {
 
     private const val EARTH_RADIUS_M = 6_371_000.0
     private const val ARRIVAL_THRESHOLD_M = 25.0
     const val OFF_ROUTE_REROUTE_THRESHOLD_M = 35.0
+    private const val HEADING_ANCHOR_STEP_M = 6.0
+
+    fun resolveHeadingUpdate(
+        lat: Double,
+        lng: Double,
+        timestampMs: Long,
+        hasPrevFix: Boolean,
+        prevLat: Double,
+        prevLng: Double,
+        prevTimestampMs: Long,
+        prevBearingDeg: Float,
+        prevHasHeadingLock: Boolean,
+        hasReportedSpeed: Boolean,
+        reportedSpeedMps: Float,
+        hasReportedBearing: Boolean,
+        reportedBearingDeg: Float,
+        anchorLat: Double,
+        anchorLng: Double,
+        anchorTimestampMs: Long
+    ): ResolvedHeadingUpdate {
+        val hasAnchor = anchorTimestampMs > 0L
+        val anchorDistM = if (hasAnchor) haversineMeters(anchorLat, anchorLng, lat, lng) else 0.0
+        val dtAnchorSec = if (hasAnchor && timestampMs > anchorTimestampMs) {
+            (timestampMs - anchorTimestampMs) / 1000f
+        } else {
+            0f
+        }
+        val dtStepSec = if (hasPrevFix && prevTimestampMs > 0L && timestampMs > prevTimestampMs) {
+            (timestampMs - prevTimestampMs) / 1000f
+        } else {
+            0f
+        }
+        val stepDistM = if (hasPrevFix) haversineMeters(prevLat, prevLng, lat, lng) else 0.0
+
+        val reportedSpeedKmh = if (hasReportedSpeed && reportedSpeedMps >= 0f && reportedSpeedMps.isFinite()) {
+            (reportedSpeedMps * 3.6f).coerceIn(0f, 199f)
+        } else {
+            0f
+        }
+        val derivedAnchorSpeedKmh = if (dtAnchorSec in 0.5f..30.0f && anchorDistM >= HEADING_ANCHOR_STEP_M) {
+            ((anchorDistM / dtAnchorSec) * 3.6).toFloat().coerceIn(0f, 199f)
+        } else {
+            0f
+        }
+        val derivedStepSpeedKmh = if (dtStepSec in 0.25f..15.0f && stepDistM >= 2.0) {
+            ((stepDistM / dtStepSec) * 3.6).toFloat().coerceIn(0f, 199f)
+        } else {
+            0f
+        }
+        val speedKmh = maxOf(
+            reportedSpeedKmh,
+            derivedAnchorSpeedKmh,
+            if (!hasReportedSpeed || reportedSpeedKmh < 0.5f) derivedStepSpeedKmh else 0f
+        )
+
+        val movedFromAnchor = hasAnchor && anchorDistM >= HEADING_ANCHOR_STEP_M
+        val isMoving = speedKmh >= 3.5f || movedFromAnchor
+        val courseFromAnchor = if (movedFromAnchor) {
+            bearingDegrees(anchorLat, anchorLng, lat, lng)
+        } else {
+            null
+        }
+
+        val nextAnchorLat: Double
+        val nextAnchorLng: Double
+        val nextAnchorTs: Long
+        if (!hasAnchor || movedFromAnchor || (!isMoving && dtAnchorSec > 10.0f)) {
+            nextAnchorLat = lat
+            nextAnchorLng = lng
+            nextAnchorTs = timestampMs
+        } else {
+            nextAnchorLat = anchorLat
+            nextAnchorLng = anchorLng
+            nextAnchorTs = anchorTimestampMs
+        }
+
+        val rawTarget: Float? = if (!isMoving) {
+            null
+        } else if (hasReportedBearing && reportedBearingDeg.isFinite()) {
+            val normReported = ((reportedBearingDeg % 360f) + 360f) % 360f
+            if (normReported < 0.01f) {
+                if (courseFromAnchor != null) {
+                    val northDelta = abs(((courseFromAnchor + 540f) % 360f) - 180f)
+                    if (northDelta > 25f) courseFromAnchor else 0f
+                } else {
+                    null
+                }
+            } else {
+                normReported
+            }
+        } else {
+            courseFromAnchor
+        }
+
+        val nextBearing: Float
+        val nextHasLock: Boolean
+        if (rawTarget != null) {
+            if (!prevHasHeadingLock) {
+                nextBearing = rawTarget
+            } else {
+                val diff = ((rawTarget - prevBearingDeg + 540f) % 360f) - 180f
+                val alpha = if (abs(diff) >= 25f) 0.75f else 0.55f
+                nextBearing = ((prevBearingDeg + diff * alpha) + 360f) % 360f
+            }
+            nextHasLock = true
+        } else {
+            nextBearing = prevBearingDeg
+            nextHasLock = prevHasHeadingLock
+        }
+
+        return ResolvedHeadingUpdate(
+            bearingDeg = nextBearing,
+            speedKmh = speedKmh,
+            hasHeadingLock = nextHasLock,
+            anchorLat = nextAnchorLat,
+            anchorLng = nextAnchorLng,
+            anchorTimestampMs = nextAnchorTs
+        )
+    }
 
     fun haversineMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
         val dLat = Math.toRadians(lat2 - lat1)
@@ -1023,10 +1151,14 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     @Volatile private var lastGpsFixLng = 0.0
     @Volatile private var lastGpsFixSpeedMps = 0f
     @Volatile private var lastGpsFixBearingDeg = 0f
+    @Volatile private var hasHeadingLock = false
+    @Volatile private var headingAnchorLat = 0.0
+    @Volatile private var headingAnchorLng = 0.0
+    @Volatile private var headingAnchorTimestampMs = 0L
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
-            onNewLocation(location)
+            onNewLocation(location, isSeeded = false)
         }
 
         @Deprecated("Deprecated in Android API")
@@ -1080,6 +1212,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     fun stopLocationTracking() {
         if (!gpsListening) return
         gpsListening = false
+        hasHeadingLock = false
+        headingAnchorTimestampMs = 0L
         DebugLogRepository.maps("LiveMap", "GPS tracking stopped")
         val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
         try {
@@ -1106,46 +1240,69 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             }
         }
         if (best != null) {
-            onNewLocation(best)
+            onNewLocation(best, isSeeded = true)
         }
     }
 
-    private fun onNewLocation(loc: Location) {
-        val speedKmh = if (loc.hasSpeed()) (loc.speed * 3.6f).coerceIn(0f, 199f) else 0f
+    private fun onNewLocation(loc: Location, isSeeded: Boolean = false) {
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val prevSnapshot = _uiState.value
+        val headingUpdate = if (isSeeded) {
+            headingAnchorLat = loc.latitude
+            headingAnchorLng = loc.longitude
+            headingAnchorTimestampMs = nowElapsedMs
+            hasHeadingLock = false
+            ResolvedHeadingUpdate(
+                bearingDeg = prevSnapshot.bearingDeg,
+                speedKmh = 0f,
+                hasHeadingLock = false,
+                anchorLat = loc.latitude,
+                anchorLng = loc.longitude,
+                anchorTimestampMs = nowElapsedMs
+            )
+        } else {
+            TftMapMathAndParser.resolveHeadingUpdate(
+                lat = loc.latitude,
+                lng = loc.longitude,
+                timestampMs = nowElapsedMs,
+                hasPrevFix = prevSnapshot.hasGpsFix,
+                prevLat = prevSnapshot.lat,
+                prevLng = prevSnapshot.lng,
+                prevTimestampMs = lastGpsFixTimestampMs,
+                prevBearingDeg = prevSnapshot.bearingDeg,
+                prevHasHeadingLock = hasHeadingLock,
+                hasReportedSpeed = loc.hasSpeed(),
+                reportedSpeedMps = if (loc.hasSpeed()) loc.speed else 0f,
+                hasReportedBearing = loc.hasBearing(),
+                reportedBearingDeg = if (loc.hasBearing()) loc.bearing else 0f,
+                anchorLat = headingAnchorLat,
+                anchorLng = headingAnchorLng,
+                anchorTimestampMs = headingAnchorTimestampMs
+            ).also { res ->
+                hasHeadingLock = res.hasHeadingLock
+                headingAnchorLat = res.anchorLat
+                headingAnchorLng = res.anchorLng
+                headingAnchorTimestampMs = res.anchorTimestampMs
+            }
+        }
+        val speedKmh = headingUpdate.speedKmh
         _uiState.update { prev ->
-            // Speed deadband (4.5 km/h) & circular shortest-path low-pass smoothing:
-            // When stationary or creeping at walking pace, freeze heading to prevent GPS noise from flipping the map!
-            val isMoving = speedKmh >= 4.5f
-            val rawTarget = when {
-                isMoving && loc.hasBearing() && loc.bearing != 0f -> loc.bearing
-                isMoving && prev.hasGpsFix && TftMapMathAndParser.haversineMeters(prev.lat, prev.lng, loc.latitude, loc.longitude) > 5.0 -> {
-                    TftMapMathAndParser.bearingDegrees(prev.lat, prev.lng, loc.latitude, loc.longitude)
-                }
-                else -> prev.bearingDeg
-            }
-            val diff = ((rawTarget - prev.bearingDeg + 540f) % 360f) - 180f
-            val smoothedBearing = if (prev.hasGpsFix && isMoving) {
-                ((prev.bearingDeg + diff * 0.35f) + 360f) % 360f
-            } else {
-                prev.bearingDeg
-            }
-
             prev.copy(
                 hasGpsFix = true,
                 lat = loc.latitude,
                 lng = loc.longitude,
                 previewLat = null,
                 previewLng = null,
-                bearingDeg = smoothedBearing,
+                bearingDeg = headingUpdate.bearingDeg,
                 speedKmh = speedKmh
             )
         }
 
-        lastGpsFixTimestampMs = SystemClock.elapsedRealtime()
+        lastGpsFixTimestampMs = nowElapsedMs
         lastGpsFixLat = loc.latitude
         lastGpsFixLng = loc.longitude
-        lastGpsFixSpeedMps = if (loc.hasSpeed()) loc.speed else 0f
-        lastGpsFixBearingDeg = _uiState.value.bearingDeg
+        lastGpsFixSpeedMps = if (isSeeded) 0f else speedKmh / 3.6f
+        lastGpsFixBearingDeg = headingUpdate.bearingDeg
         DebugLogRepository.logRateLimited(
             key = "livemap_gps_fix",
             minIntervalMs = 15_000L,
@@ -1153,10 +1310,11 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             tag = "LiveMap",
             summary = String.format(
                 Locale.US,
-                "Fix(%s): %.1f km/h • brg=%.0f° • acc=%.0fm",
+                "Fix(%s): %.1f km/h • brg=%.0f° • hasBrg=%s • acc=%.0fm",
                 loc.provider ?: "?",
                 speedKmh,
                 lastGpsFixBearingDeg,
+                loc.hasBearing(),
                 if (loc.hasAccuracy()) loc.accuracy else -1f
             )
         )
@@ -1621,6 +1779,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 centerLat = camLat,
                 centerLng = camLng,
                 bearingDeg = if (state.headingUp) state.bearingDeg else 0f,
+                cursorBearingDeg = state.bearingDeg,
                 zoom = zoom,
                 darkMode = !daylightMode
             )
@@ -1677,6 +1836,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         centerLat: Double,
         centerLng: Double,
         bearingDeg: Float,
+        cursorBearingDeg: Float,
         zoom: Int,
         darkMode: Boolean
     ) {
@@ -1774,7 +1934,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         // Rotate bike cursor back to actual heading relative to map
         canvas.save()
         if (bearingDeg == 0f) {
-            canvas.rotate(_uiState.value.bearingDeg)
+            canvas.rotate(cursorBearingDeg)
         }
         canvas.drawCircle(0f, 0f, 20f, markerHaloPaint)
         canvas.drawPath(bikeCursorPath, markerPaint)
