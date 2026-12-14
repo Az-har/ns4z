@@ -34,6 +34,21 @@ private object FuelDateFormatter {
     }
 }
 
+enum class FuelFillType(val displayLabel: String) {
+    FULL_TANK("Full Tank"),
+    FROM_RESERVE("At Reserve"),
+    PARTIAL("Partial");
+
+    companion object {
+        fun fromRaw(raw: String?, isFullTankFallback: Boolean): FuelFillType {
+            if (!raw.isNullOrBlank()) {
+                entries.firstOrNull { it.name.equals(raw, ignoreCase = true) }?.let { return it }
+            }
+            return if (isFullTankFallback) FULL_TANK else PARTIAL
+        }
+    }
+}
+
 data class FuelEntry(
     val id: String,
     val timestampMs: Long,
@@ -41,16 +56,33 @@ data class FuelEntry(
     val liters: Double,
     val totalCostInr: Double,
     val calculatedKmpl: Double?,
-    val isFullTank: Boolean = true
+    val isFullTank: Boolean = true,
+    val pricePerLiter: Double = 0.0,
+    val fillType: FuelFillType = if (isFullTank) FuelFillType.FULL_TANK else FuelFillType.PARTIAL,
+    val tankBarsAfter: Int? = null
 ) {
     val formattedDate: String
         get() = FuelDateFormatter.format(timestampMs)
+
+    fun effectiveFillType(): FuelFillType =
+        if (isFullTank && fillType == FuelFillType.PARTIAL) FuelFillType.FULL_TANK else fillType
+
+    fun effectivePricePerLiter(): Double =
+        when {
+            pricePerLiter > 0.0 -> pricePerLiter
+            liters > 0.0 && totalCostInr > 0.0 -> totalCostInr / liters
+            else -> 0.0
+        }
 }
 
 data class FuelStats(
     val averageKmpl: Double,
     val totalSpentInr: Double,
-    val costPerKm: Double
+    val costPerKm: Double,
+    val isEstimatedMileage: Boolean = false,
+    val exactSegmentCount: Int = 0,
+    val averagePricePerLiter: Double = 0.0,
+    val totalLiters: Double = 0.0
 )
 
 class FuelLogManager private constructor(private val context: Context) {
@@ -83,16 +115,29 @@ class FuelLogManager private constructor(private val context: Context) {
         odometerKm: Double,
         liters: Double,
         totalCostInr: Double,
-        isFullTank: Boolean = true
+        isFullTank: Boolean = true,
+        pricePerLiter: Double = 0.0,
+        fillType: FuelFillType = if (isFullTank) FuelFillType.FULL_TANK else FuelFillType.PARTIAL,
+        timestampMs: Long = System.currentTimeMillis(),
+        tankBarsAfter: Int? = null
     ): FuelEntry {
+        val normalizedFull = fillType == FuelFillType.FULL_TANK
+        val resolvedPrice = when {
+            pricePerLiter > 0.0 -> pricePerLiter
+            liters > 0.0 && totalCostInr > 0.0 -> totalCostInr / liters
+            else -> 0.0
+        }
         val entry = FuelEntry(
             id = UUID.randomUUID().toString(),
-            timestampMs = System.currentTimeMillis(),
+            timestampMs = timestampMs,
             odometerKm = odometerKm,
             liters = liters,
             totalCostInr = totalCostInr,
             calculatedKmpl = null,
-            isFullTank = isFullTank
+            isFullTank = normalizedFull,
+            pricePerLiter = resolvedPrice,
+            fillType = fillType,
+            tankBarsAfter = tankBarsAfter
         )
 
         val recalculated = synchronized(stateLock) {
@@ -119,7 +164,11 @@ class FuelLogManager private constructor(private val context: Context) {
         odometerKm: Double,
         liters: Double,
         totalCostInr: Double,
-        isFullTank: Boolean? = null
+        isFullTank: Boolean? = null,
+        pricePerLiter: Double? = null,
+        fillType: FuelFillType? = null,
+        timestampMs: Long? = null,
+        tankBarsAfter: Int? = null
     ): FuelEntry? {
         var oldEntryOdoKm = 0.0
         var updatedEntry: FuelEntry? = null
@@ -130,11 +179,25 @@ class FuelLogManager private constructor(private val context: Context) {
 
             val old = current[index]
             oldEntryOdoKm = old.odometerKm
+            val nextFillType = fillType ?: when (isFullTank) {
+                true -> FuelFillType.FULL_TANK
+                false -> if (old.effectiveFillType() == FuelFillType.FROM_RESERVE) FuelFillType.FROM_RESERVE else FuelFillType.PARTIAL
+                null -> old.effectiveFillType()
+            }
+            val resolvedPrice = when {
+                pricePerLiter != null && pricePerLiter > 0.0 -> pricePerLiter
+                liters > 0.0 && totalCostInr > 0.0 -> totalCostInr / liters
+                else -> old.pricePerLiter
+            }
             val updated = old.copy(
+                timestampMs = timestampMs ?: old.timestampMs,
                 odometerKm = odometerKm,
                 liters = liters,
                 totalCostInr = totalCostInr,
-                isFullTank = isFullTank ?: old.isFullTank
+                isFullTank = nextFillType == FuelFillType.FULL_TANK,
+                pricePerLiter = resolvedPrice,
+                fillType = nextFillType,
+                tankBarsAfter = tankBarsAfter ?: old.tankBarsAfter
             )
             updatedEntry = updated
             current[index] = updated
@@ -205,6 +268,9 @@ class FuelLogManager private constructor(private val context: Context) {
                 put("liters", e.liters)
                 put("totalCostInr", e.totalCostInr)
                 put("isFullTank", e.isFullTank)
+                put("fillType", e.effectiveFillType().name)
+                if (e.pricePerLiter > 0.0) put("pricePerLiter", e.pricePerLiter)
+                if (e.tankBarsAfter != null) put("tankBarsAfter", e.tankBarsAfter)
                 if (e.calculatedKmpl != null) put("calculatedKmpl", e.calculatedKmpl)
             }
             array.put(obj)
@@ -231,7 +297,24 @@ class FuelLogManager private constructor(private val context: Context) {
                         } else {
                             null
                         },
-                        isFullTank = obj.optBoolean("isFullTank", true)
+                        isFullTank = obj.optBoolean("isFullTank", true).let { rawFull ->
+                            val ft = FuelFillType.fromRaw(obj.optString("fillType", ""), rawFull)
+                            ft == FuelFillType.FULL_TANK
+                        },
+                        pricePerLiter = if (obj.has("pricePerLiter") && !obj.isNull("pricePerLiter")) {
+                            obj.optDouble("pricePerLiter", 0.0)
+                        } else {
+                            0.0
+                        },
+                        fillType = FuelFillType.fromRaw(
+                            obj.optString("fillType", ""),
+                            obj.optBoolean("isFullTank", true)
+                        ),
+                        tankBarsAfter = if (obj.has("tankBarsAfter") && !obj.isNull("tankBarsAfter")) {
+                            obj.optInt("tankBarsAfter")
+                        } else {
+                            null
+                        }
                     )
                 )
             }

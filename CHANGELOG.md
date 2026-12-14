@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.30] - 2026-12-14
+
+### Improved & Added
+- **Fuel Overhaul — Partial/Reserve Mileage, Local Petrol Price, M3 Refuel Sheet & Live DTE Decay**:
+  - **Rolling Partial-Fill & Reserve-to-Reserve Mileage (`FuelEconomyCalculator.kt`, `FuelLogManager.kt`)**: Added `FuelFillType` (`FULL_TANK`, `FROM_RESERVE`, `PARTIAL`). Exact segments now compute both Full-Tank cycles (`FULL_TANK -> FULL_TANK`) and Reserve-to-Reserve cycles (`FROM_RESERVE -> FROM_RESERVE`). When no exact closed cycle exists yet, `computeStats` calculates a rolling estimated mileage (`~km/l est.`) across partial fills so riders are never stuck seeing `-- km/l`.
+  - **Local Petrol Rate History & Backup (`FuelLogManager.kt`, `DataVaultManager.kt`)**: Stored `pricePerLiter`, `fillType`, and `tankBarsAfter` on fuel entries with seamless backward-compatible JSON serialization and backup restore.
+  - **Material 3 Shared Refuel & Edit Bottom Sheet (`bottom_sheet_log_refuel.xml`, `MainActivity.kt`)**: Replaced raw AlertDialogs with one unified Material 3 bottom sheet supporting quick presets (`+2L`, `+5L`, `+10L`, `Full`), inline editable Local Petrol Rate, bidirectional `Total Cost <-> Fuel Litres` sync, date picker, `Full Tank` / `At Reserve` / `Partial` segmented toggle, soft odometer sanity warnings, and Delete confirmation in Edit mode.
+  - **Realistic DTE Decay & Rider Fuel Prompts (`MaintenanceManager.kt`, `item_fuel_prompt.xml`)**: Completed BLE rides (`addDistance`) now decay remaining tank liters, percentage, and projected DTE continuously by average mileage, while `evaluateRiderFuelPrompt` surfaces actionable cards in the Fuel tab when fuel nears reserve, exceeds `180 km` since last log, or needs calibration.
+
+---
+
 ## [1.3.29] - 2026-12-14
 
 ### Improved & Added
