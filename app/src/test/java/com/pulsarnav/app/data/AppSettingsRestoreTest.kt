@@ -79,5 +79,17 @@ class AppSettingsRestoreTest {
             RestoreAction.PutString("/data/user/0/rc.jpg"),
             AppSettings.coerceRestoreValue(AppSettings.KEY_DOC_RC_PATH, "/data/user/0/rc.jpg") { true }
         )
+        assertEquals(
+            RestoreAction.PutString(AppSettings.NAV_MODE_TFT_MAP),
+            AppSettings.coerceRestoreValue(AppSettings.KEY_PRIMARY_NAV_MODE, AppSettings.NAV_MODE_TFT_MAP) { false }
+        )
+        assertEquals(
+            RestoreAction.PutString(AppSettings.CAST_LAYOUT_FILL),
+            AppSettings.coerceRestoreValue(AppSettings.KEY_TFT_CAST_LAYOUT_V2, AppSettings.CAST_LAYOUT_FILL) { false }
+        )
+        assertEquals(
+            RestoreAction.PutBoolean(false),
+            AppSettings.coerceRestoreValue(AppSettings.KEY_TFT_CAST_ALIGN_LEFT_V2, 0) { false }
+        )
     }
 }

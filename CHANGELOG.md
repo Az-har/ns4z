@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.27] - 2026-12-14
+
+### Improved & Overhauled
+- **Open TFT Map Primary & Ordered 3-Tier Map Mode UI (`activity_main.xml`, `bottom_sheet_navigation_hub.xml`, `MainActivity.kt`, `AppSettings.kt`)**:
+  - Set **Open TFT Map (`TFT Mapping`)** as the primary/default map engine across the Home card, Search / Navigation Hub, Quick Home/Work destination shortcuts, and Display Config.
+  - Organized cluster navigation modes everywhere in explicit **1 → 2 (Default) → 3 (Last)** order:
+    1. **1) Bluetooth Mapping** — BLE Turn-by-Turn arrows via Google Maps / Waze (plus lock-proof Cockpit HUD).
+    2. **2) TFT Mapping (Default)** — PulsarNav Open TFT Map `800×480` primary live map with lock-proof GPS, auto-reroute, and auto-stream on TFT connect.
+    3. **3) Screen Mirroring (Last Option)** — Live Google Maps screen cast.
+- **Google Maps Screen-First Compatibility & High-Fluid Cast (`MainActivity.kt`, `TftCockpitDisplayController.kt`, `TftWifiProtocol.kt`, `AppSettings.kt`)**:
+  - Enabled **Google Maps Screen First**: on Android 14+, requests full-display `MediaProjectionConfig.createConfigForDefaultDisplay()` (eliminating single-app black screen traps), launches Google Maps immediately (`150 ms`) straight into active or queued navigation (`google.navigation:q=...`), and switches back to existing Google Maps sessions via `FLAG_ACTIVITY_REORDER_TO_FRONT` instead of resetting trips.
+  - Updated default Screen Mirroring layout (`KEY_TFT_CAST_LAYOUT_V2` = `fill`, `KEY_TFT_CAST_ALIGN_LEFT_V2` = `false`) so Google Maps renders large and readable instead of a tiny letterboxed/414px pocket box.
+  - Upgraded cast fluidity: triple-buffered `ImageReader` (`maxImages = 3`), `40 ms` (~25 fps) capture cadence (`UDP_MIN_CAPTURE_INTERVAL_MS`), smooth dithered bitmap filtering, cast-tuned initial quality (`46`), 2-pass adaptive re-encode headroom, and reduced bounds re-scan cadence (`60` frames).
+
+---
+
 ## [1.3.26] - 2026-12-14
 
 ### Fixed

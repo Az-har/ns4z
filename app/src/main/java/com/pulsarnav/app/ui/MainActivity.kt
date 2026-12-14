@@ -136,6 +136,8 @@ class MainActivity : AppCompatActivity() {
     private var activeGloveboxView: View? = null
     private var activeServiceHistoryDialog: AlertDialog? = null
     private var roundaboutTestState = 0
+    @Volatile
+    private var pendingCastDestinationQuery: String? = null
     private val documentPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -158,14 +160,21 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
         val data = result.data
+        val queuedDest = pendingCastDestinationQuery
+        pendingCastDestinationQuery = null
         if (result.resultCode == android.app.Activity.RESULT_OK && data != null) {
+            appSettings.primaryNavMode = AppSettings.NAV_MODE_SCREEN_MIRROR
             if (appSettings.isTftCastForceLandscapeEnabled) {
                 requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
             }
             BikeBleForegroundService.startForTftLiveCast(this, result.resultCode, data)
-            if (appSettings.isTftCastAutoOpenMapsEnabled) {
-                showFeedback("Starting 800×480 live cast & opening Maps...")
-                mainUiHandler.postDelayed({ proceedWithGoogleMapsLaunch() }, 700L)
+            val shouldOpenMapsFirst = appSettings.isTftCastAutoOpenMapsEnabled || !queuedDest.isNullOrBlank()
+            if (shouldOpenMapsFirst) {
+                showFeedback(
+                    if (!queuedDest.isNullOrBlank()) "Opening Google Maps route on TFT cast..."
+                    else "Opening Google Maps first for TFT screen cast..."
+                )
+                mainUiHandler.postDelayed({ launchGoogleMapsForCastScreenFirst(queuedDest) }, 150L)
             } else {
                 showFeedback("Starting 800×480 live screen cast to TFT cluster...")
             }
@@ -499,12 +508,10 @@ class MainActivity : AppCompatActivity() {
         val action = intent.action ?: return
         when (action) {
             "com.pulsarnav.action.NAV_HOME" -> {
-                val addr = appSettings.homeAddress
-                launchNavigationTo(if (addr.isNotBlank() && !addr.equals("Home", ignoreCase = true)) addr else "Home")
+                navigateToSavedQuickTarget(appSettings.homeAddress, appSettings.homeLat, appSettings.homeLng, "Home")
             }
             "com.pulsarnav.action.NAV_WORK" -> {
-                val addr = appSettings.workAddress
-                launchNavigationTo(if (addr.isNotBlank() && !addr.equals("Work", ignoreCase = true)) addr else "Work")
+                navigateToSavedQuickTarget(appSettings.workAddress, appSettings.workLat, appSettings.workLng, "Work")
             }
             "com.pulsarnav.action.FIND_BIKE" -> {
                 openParkedBikeLocation()
@@ -1049,24 +1056,34 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // TFT Wi-Fi Full-Screen Mirroring Controls (NS400Z / Bajaj TFT)
+        // Ordered Cluster Map & Display Controls:
+        // 1) Bluetooth Mapping, 2) TFT Mapping (Default), 3) Screen Mirroring (Last)
         binding.btnConfigureTftWifi.setOnClickListener {
             provideHapticFeedback()
             showTftWifiConfigDialog()
+        }
+        binding.btnModeBluetoothMap.setOnClickListener {
+            provideHapticFeedback()
+            onBluetoothMappingModeClicked()
         }
         binding.btnToggleTftHudMirror.setOnClickListener {
             provideHapticFeedback()
             val wifiMgr = TftWifiMirrorManager.getInstance(this)
             val mirrorState = wifiMgr.mirrorState.value
             val isSessionActive = mirrorState.status != TftMirrorStatus.IDLE && mirrorState.status != TftMirrorStatus.ERROR
-            if (isSessionActive && mirrorState.source == TftMirrorSource.LIVE_SCREEN_CAST) {
-                // Seamlessly switch from Screen Cast to lock-proof Live Map / HUD
+            appSettings.primaryNavMode = AppSettings.NAV_MODE_TFT_MAP
+            appSettings.tftMirrorMode = AppSettings.TFT_MODE_LIVE_MAP
+            refreshPrimaryModeButtons()
+            if (isSessionActive && mirrorState.source != TftMirrorSource.LIVE_MAP) {
                 requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                wifiMgr.startPreferredHeadlessMirroring()
-                showFeedback("Switched to lock-proof ${if (appSettings.tftMirrorMode == AppSettings.TFT_MODE_HUD) "HUD" else "Live Map"}")
+                wifiMgr.switchHeadlessModeIfActive(AppSettings.TFT_MODE_LIVE_MAP)
+                if (mirrorState.source == TftMirrorSource.LIVE_SCREEN_CAST) {
+                    wifiMgr.startPreferredHeadlessMirroring()
+                }
+                showFeedback("Switched to Open TFT Map (Default • 800×480)")
             } else if (isSessionActive) {
                 BikeBleForegroundService.stopTftMirror(this)
-                showFeedback("TFT Wi-Fi mirror stopped")
+                showFeedback("Open TFT Map mirror stopped")
             } else {
                 ensureWifiEnabled {
                     val missingWifi = getMissingTftWifiPermissions()
@@ -1081,25 +1098,10 @@ class MainActivity : AppCompatActivity() {
         }
         binding.btnCastLiveScreen.setOnClickListener {
             provideHapticFeedback()
-            val mirrorState = TftWifiMirrorManager.getInstance(this).mirrorState.value
-            if (mirrorState.source == TftMirrorSource.LIVE_SCREEN_CAST &&
-                mirrorState.status != TftMirrorStatus.IDLE &&
-                mirrorState.status != TftMirrorStatus.ERROR
-            ) {
-                BikeBleForegroundService.stopTftMirror(this)
-                requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-                showFeedback("Live TFT cast stopped")
-            } else {
-                ensureWifiEnabled {
-                    val missingWifi = getMissingTftWifiPermissions()
-                    if (missingWifi.isNotEmpty()) {
-                        pendingTftWifiAction = { checkLandscapeAndLaunchCast() }
-                        tftWifiPermissionLauncher.launch(missingWifi.toTypedArray())
-                    } else {
-                        checkLandscapeAndLaunchCast()
-                    }
-                }
-            }
+            val activeLabel = TftNavigationMapEngine.getInstance(this).uiState.value
+                .takeIf { it.routeActive && it.destinationLabel.isNotBlank() }
+                ?.destinationLabel
+            onScreenMirroringClicked(destinationQuery = activeLabel)
         }
 
         // Notification Access & Maps TBT Troubleshooting
@@ -1363,9 +1365,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
         try {
-            // First: launch Google Maps directly via launch intent (preserves active navigation or opens to current GPS location)
+            // Bring existing Google Maps navigation to front cleanly without resetting an active trip
             val launchIntent = packageManager.getLaunchIntentForPackage("com.google.android.apps.maps")?.apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             }
             if (launchIntent != null) {
                 startActivity(launchIntent)
@@ -3332,11 +3334,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnConfigureTftWifi.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
         binding.btnConfigureTftWifi.strokeColor = ColorStateList.valueOf(theme.borderColor)
         binding.btnConfigureTftWifi.setTextColor(theme.accentColor)
-        binding.btnToggleTftHudMirror.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
-        binding.btnToggleTftHudMirror.setTextColor(theme.onPrimaryColor)
-        binding.btnCastLiveScreen.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
-        binding.btnCastLiveScreen.strokeColor = ColorStateList.valueOf(theme.borderColor)
-        binding.btnCastLiveScreen.setTextColor(theme.accentColor)
+        refreshPrimaryModeButtons(theme)
 
         // Status Banners
         binding.tvMediaBanner.setTextColor(theme.accentColor)
@@ -3607,21 +3605,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.cardQuickHome.setOnClickListener {
             provideHapticFeedback()
-            val isWaze = appSettings.preferredNavApp == AppSettings.NAV_APP_WAZE
-            val addr = appSettings.homeAddress
-            if (isWaze && (addr.isBlank() || addr.equals("Home", ignoreCase = true))) {
-                try {
-                    val uri = Uri.parse("waze://?favorite=home&navigate=yes")
-                    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                        setPackage("com.waze")
-                    }
-                    startActivity(intent)
-                } catch (_: Exception) {
-                    launchNavigationTo("Home")
-                }
-            } else {
-                launchNavigationTo(addr.ifBlank { "Home" })
-            }
+            navigateToSavedQuickTarget(appSettings.homeAddress, appSettings.homeLat, appSettings.homeLng, "Home")
         }
         binding.cardQuickHome.setOnLongClickListener {
             provideHapticFeedback()
@@ -3631,21 +3615,7 @@ class MainActivity : AppCompatActivity() {
 
         binding.cardQuickWork.setOnClickListener {
             provideHapticFeedback()
-            val isWaze = appSettings.preferredNavApp == AppSettings.NAV_APP_WAZE
-            val addr = appSettings.workAddress
-            if (isWaze && (addr.isBlank() || addr.equals("Work", ignoreCase = true))) {
-                try {
-                    val uri = Uri.parse("waze://?favorite=work&navigate=yes")
-                    val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                        setPackage("com.waze")
-                    }
-                    startActivity(intent)
-                } catch (_: Exception) {
-                    launchNavigationTo("Work")
-                }
-            } else {
-                launchNavigationTo(addr.ifBlank { "Work" })
-            }
+            navigateToSavedQuickTarget(appSettings.workAddress, appSettings.workLat, appSettings.workLng, "Work")
         }
         binding.cardQuickWork.setOnLongClickListener {
             provideHapticFeedback()
@@ -4839,6 +4809,186 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun navigateToSavedQuickTarget(
+        savedAddress: String,
+        savedLat: Double,
+        savedLng: Double,
+        fallbackLabel: String
+    ) {
+        val cleanAddr = savedAddress.trim()
+        val hasCoords = NavigationIntentLauncher.hasValidCoordinates(savedLat, savedLng)
+        val label = if (cleanAddr.isNotBlank() && !cleanAddr.equals(fallbackLabel, ignoreCase = true)) {
+            cleanAddr
+        } else {
+            fallbackLabel
+        }
+        val tftInput = if (hasCoords) {
+            String.format(Locale.US, "%.6f,%.6f (%s)", savedLat, savedLng, label)
+        } else {
+            label
+        }
+
+        when (appSettings.primaryNavMode) {
+            AppSettings.NAV_MODE_BLUETOOTH -> {
+                if (appSettings.preferredNavApp == AppSettings.NAV_APP_WAZE &&
+                    (cleanAddr.isBlank() || cleanAddr.equals(fallbackLabel, ignoreCase = true))
+                ) {
+                    try {
+                        val favKey = if (fallbackLabel.equals("Work", ignoreCase = true)) "work" else "home"
+                        startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse("waze://?favorite=$favKey&navigate=yes")).apply {
+                                setPackage("com.waze")
+                            }
+                        )
+                        return
+                    } catch (_: Exception) {}
+                }
+                launchNavigationTo(if (hasCoords) String.format(Locale.US, "%.6f,%.6f", savedLat, savedLng) else label)
+            }
+            AppSettings.NAV_MODE_SCREEN_MIRROR -> {
+                val mirrorDest = if (hasCoords) String.format(Locale.US, "%.6f,%.6f", savedLat, savedLng) else label
+                onScreenMirroringClicked(destinationQuery = mirrorDest)
+            }
+            else -> {
+                // Default: Open TFT Map (primary navigation engine)
+                startTftRouteFromSharedInput(tftInput)
+            }
+        }
+    }
+
+    private fun onBluetoothMappingModeClicked(destinationQuery: String? = null) {
+        val wifiMgr = TftWifiMirrorManager.getInstance(this)
+        val mirrorState = wifiMgr.mirrorState.value
+        val isStreaming = mirrorState.status != TftMirrorStatus.IDLE && mirrorState.status != TftMirrorStatus.ERROR
+
+        appSettings.primaryNavMode = AppSettings.NAV_MODE_BLUETOOTH
+        refreshPrimaryModeButtons()
+
+        if (destinationQuery.isNullOrBlank() && isStreaming && mirrorState.source == TftMirrorSource.COCKPIT_HUD) {
+            BikeBleForegroundService.stopTftMirror(this)
+            showFeedback("Bluetooth HUD mirror stopped")
+            return
+        }
+
+        if (isStreaming && mirrorState.source != TftMirrorSource.COCKPIT_HUD) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            appSettings.tftMirrorMode = AppSettings.TFT_MODE_HUD
+            wifiMgr.switchHeadlessModeIfActive(AppSettings.TFT_MODE_HUD)
+            if (mirrorState.source == TftMirrorSource.LIVE_SCREEN_CAST) {
+                wifiMgr.startPreferredHeadlessMirroring()
+            }
+        }
+
+        BikeBleForegroundService.start(this)
+        if (!destinationQuery.isNullOrBlank()) {
+            launchNavigationTo(destinationQuery)
+        } else {
+            launchGoogleMapsRide()
+        }
+    }
+
+    private fun onScreenMirroringClicked(destinationQuery: String? = null) {
+        val wifiMgr = TftWifiMirrorManager.getInstance(this)
+        val mirrorState = wifiMgr.mirrorState.value
+        val isCasting = mirrorState.source == TftMirrorSource.LIVE_SCREEN_CAST &&
+            mirrorState.status != TftMirrorStatus.IDLE &&
+            mirrorState.status != TftMirrorStatus.ERROR
+
+        if (isCasting && destinationQuery.isNullOrBlank()) {
+            BikeBleForegroundService.stopTftMirror(this)
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            showFeedback("Live TFT screen mirroring stopped")
+            return
+        }
+
+        pendingCastDestinationQuery = destinationQuery?.trim()?.takeIf { it.isNotBlank() }
+        appSettings.primaryNavMode = AppSettings.NAV_MODE_SCREEN_MIRROR
+        refreshPrimaryModeButtons()
+
+        if (isCasting && !pendingCastDestinationQuery.isNullOrBlank()) {
+            val dest = pendingCastDestinationQuery
+            pendingCastDestinationQuery = null
+            launchGoogleMapsForCastScreenFirst(dest)
+            return
+        }
+
+        ensureWifiEnabled {
+            val missingWifi = getMissingTftWifiPermissions()
+            if (missingWifi.isNotEmpty()) {
+                pendingTftWifiAction = { checkLandscapeAndLaunchCast() }
+                tftWifiPermissionLauncher.launch(missingWifi.toTypedArray())
+            } else {
+                checkLandscapeAndLaunchCast()
+            }
+        }
+    }
+
+    private fun launchGoogleMapsForCastScreenFirst(destinationQuery: String?) {
+        val dest = destinationQuery?.trim().orEmpty()
+        if (dest.isNotEmpty()) {
+            val twoWheelerMode = if (appSettings.isTwoWheelerMode) "l" else "d"
+            val targetUri = if (appSettings.preferredNavApp == AppSettings.NAV_APP_WAZE) {
+                "waze://?q=${Uri.encode(dest)}&navigate=yes"
+            } else {
+                "google.navigation:q=${Uri.encode(dest)}&mode=$twoWheelerMode"
+            }
+            val pkg = if (appSettings.preferredNavApp == AppSettings.NAV_APP_WAZE) "com.waze" else "com.google.android.apps.maps"
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUri)).apply {
+                setPackage(pkg)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            }
+            try {
+                startActivity(intent)
+                return
+            } catch (_: Exception) {}
+        }
+        proceedWithGoogleMapsLaunch()
+    }
+
+    private fun refreshPrimaryModeButtons(theme: CockpitTheme = currentTheme) {
+        val wifiMgr = TftWifiMirrorManager.getInstance(this)
+        val mirror = wifiMgr.mirrorState.value
+        val active = mirror.status != TftMirrorStatus.IDLE && mirror.status != TftMirrorStatus.ERROR
+        val selectedMode = when {
+            active && mirror.source == TftMirrorSource.LIVE_SCREEN_CAST -> AppSettings.NAV_MODE_SCREEN_MIRROR
+            active && mirror.source == TftMirrorSource.COCKPIT_HUD -> AppSettings.NAV_MODE_BLUETOOTH
+            active && mirror.source == TftMirrorSource.LIVE_MAP -> AppSettings.NAV_MODE_TFT_MAP
+            else -> appSettings.primaryNavMode
+        }
+
+        fun stylePrimary(btn: MaterialButton) {
+            btn.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
+            btn.strokeWidth = 0
+            btn.setTextColor(theme.onPrimaryColor)
+        }
+
+        fun styleSecondary(btn: MaterialButton, subtleHighlight: Boolean) {
+            btn.backgroundTintList = ColorStateList.valueOf(if (subtleHighlight) theme.subtleColor else theme.cardColor)
+            btn.strokeWidth = dpToPx(1)
+            btn.strokeColor = ColorStateList.valueOf(if (subtleHighlight) theme.primaryColor else theme.borderColor)
+            btn.setTextColor(if (subtleHighlight) theme.accentColor else theme.textPrimaryColor)
+        }
+
+        if (selectedMode == AppSettings.NAV_MODE_BLUETOOTH) {
+            stylePrimary(binding.btnModeBluetoothMap)
+        } else {
+            styleSecondary(binding.btnModeBluetoothMap, subtleHighlight = false)
+        }
+
+        // 2) TFT Mapping stays prominent when default/active; subtle border when temporarily switched
+        if (selectedMode == AppSettings.NAV_MODE_TFT_MAP) {
+            stylePrimary(binding.btnToggleTftHudMirror)
+        } else {
+            styleSecondary(binding.btnToggleTftHudMirror, subtleHighlight = true)
+        }
+
+        if (selectedMode == AppSettings.NAV_MODE_SCREEN_MIRROR) {
+            stylePrimary(binding.btnCastLiveScreen)
+        } else {
+            styleSecondary(binding.btnCastLiveScreen, subtleHighlight = false)
+        }
+    }
+
     private fun launchTftScreenCapture() {
         val mpm = getSystemService(android.media.projection.MediaProjectionManager::class.java)
         if (mpm == null) {
@@ -4848,7 +4998,7 @@ class MainActivity : AppCompatActivity() {
         try {
             val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 mpm.createScreenCaptureIntent(
-                    android.media.projection.MediaProjectionConfig.createConfigForUserChoice()
+                    android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()
                 )
             } else {
                 mpm.createScreenCaptureIntent()
@@ -5386,10 +5536,10 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             "Tap Config to enter VIN/WPA2 password or set orientation."
                         }
-                        val prefLabel = if (appSettings.tftMirrorMode == AppSettings.TFT_MODE_HUD) {
-                            "Cockpit HUD (works screen-off)"
-                        } else {
-                            "Live Maps 800×480 (Google Maps Sync • works locked)"
+                        val prefLabel = when (appSettings.primaryNavMode) {
+                            AppSettings.NAV_MODE_BLUETOOTH -> "1) Bluetooth Mapping (Google Maps BLE TBT)"
+                            AppSettings.NAV_MODE_SCREEN_MIRROR -> "3) Screen Mirroring (Google Maps Cast First)"
+                            else -> "2) TFT Mapping Default (Open TFT Map 800×480 • Lock-Proof)"
                         }
                         "$prefLabel. $credHint"
                     }
@@ -5408,21 +5558,28 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val isScreenCastActive = active && mirror.source == TftMirrorSource.LIVE_SCREEN_CAST
-                val isHeadlessActive = active && mirror.source != TftMirrorSource.LIVE_SCREEN_CAST
+                val isHudActive = active && mirror.source == TftMirrorSource.COCKPIT_HUD
+                val isLiveMapActive = active && mirror.source == TftMirrorSource.LIVE_MAP
 
-                val prefIdleBtn = if (appSettings.tftMirrorMode == AppSettings.TFT_MODE_HUD) "HUD Mirror\n(Screen Off OK)" else "Live Map\n(Screen Off OK)"
+                binding.btnModeBluetoothMap.text = when {
+                    isHudActive -> "1) Bluetooth Mapping  •  Stop HUD Mirror"
+                    isLiveMapActive || isScreenCastActive -> "1) Bluetooth Mapping  •  Switch to GMap BLE / HUD"
+                    else -> "1) Bluetooth Mapping  •  Google Maps BLE TBT"
+                }
                 binding.btnToggleTftHudMirror.text = when {
-                    isHeadlessActive -> "Stop Mirror"
-                    isScreenCastActive -> "Switch to\nLive Map"
-                    else -> prefIdleBtn
+                    isLiveMapActive -> "2) TFT Mapping (Active)  •  Tap to Stop Open TFT Map"
+                    isScreenCastActive || isHudActive -> "2) TFT Mapping (Default)  •  Switch to Open TFT Map"
+                    else -> "2) TFT Mapping (Default)  •  Open TFT Map (Lock-Proof)"
                 }
                 binding.btnCastLiveScreen.text = when {
-                    isScreenCastActive -> "Stop Cast"
-                    isHeadlessActive -> "Switch to\nScreen Cast"
-                    else -> "Cast Phone Screen\n(Screen On Only)"
+                    isScreenCastActive -> "3) Screen Mirroring (Active)  •  Tap to Stop Cast"
+                    isLiveMapActive || isHudActive -> "3) Screen Mirroring  •  Switch to GMap Cast First"
+                    else -> "3) Screen Mirroring  •  Google Maps Cast (Opens GMap First)"
                 }
+                binding.btnModeBluetoothMap.isEnabled = !isHandshaking
                 binding.btnToggleTftHudMirror.isEnabled = !isHandshaking && !isOtcConnected
                 binding.btnCastLiveScreen.isEnabled = !isHandshaking && !isOtcConnected
+                refreshPrimaryModeButtons()
 
                 val isLiveCast = active && mirror.source == TftMirrorSource.LIVE_SCREEN_CAST
                 if (isLiveCast) {
@@ -6200,7 +6357,7 @@ class MainActivity : AppCompatActivity() {
         container.addView(rgConsoleType)
 
         val tvModeHeader = android.widget.TextView(this).apply {
-            text = "Mirror Mode (Screen-Off Safe):"
+            text = "Primary Map & Display Priority:"
             textSize = 12f
             setPadding(0, dpToPx(12), 0, dpToPx(4))
             setTextColor(currentTheme.textPrimaryColor)
@@ -6210,23 +6367,33 @@ class MainActivity : AppCompatActivity() {
         val rgMirrorMode = android.widget.RadioGroup(this).apply {
             orientation = android.widget.RadioGroup.VERTICAL
         }
+        val rbBluetoothMap = android.widget.RadioButton(this).apply {
+            text = "1) Bluetooth Mapping (Google Maps BLE TBT / Cockpit HUD)"
+            setTextColor(currentTheme.textSecondaryColor)
+            textSize = 12f
+        }
         val rbLiveMap = android.widget.RadioButton(this).apply {
-            text = "PulsarNav Live Map (Google Maps TBT Sync • Full 800×480 • Lock-Proof)"
+            text = "2) TFT Mapping (Default • Open TFT Map 800×480 • Lock-Proof)"
             setTextColor(currentTheme.textSecondaryColor)
             textSize = 12f
         }
-        val rbHud = android.widget.RadioButton(this).apply {
-            text = "Cockpit HUD (Minimalist TBT Dashboard • Lock-Proof)"
+        val rbScreenMirror = android.widget.RadioButton(this).apply {
+            text = "3) Screen Mirroring (Last • Live Google Maps Cast)"
             setTextColor(currentTheme.textSecondaryColor)
             textSize = 12f
         }
+        rgMirrorMode.addView(rbBluetoothMap)
         rgMirrorMode.addView(rbLiveMap)
-        rgMirrorMode.addView(rbHud)
-        if (appSettings.tftMirrorMode == AppSettings.TFT_MODE_LIVE_MAP) rbLiveMap.isChecked = true else rbHud.isChecked = true
+        rgMirrorMode.addView(rbScreenMirror)
+        when (appSettings.primaryNavMode) {
+            AppSettings.NAV_MODE_BLUETOOTH -> rbBluetoothMap.isChecked = true
+            AppSettings.NAV_MODE_SCREEN_MIRROR -> rbScreenMirror.isChecked = true
+            else -> rbLiveMap.isChecked = true
+        }
         container.addView(rgMirrorMode)
 
         val tvCastHeader = android.widget.TextView(this).apply {
-            text = "Cast App NS400Z Safe Viewport & Landscape:"
+            text = "Google Maps Screen Mirroring Layout:"
             textSize = 12f
             setPadding(0, dpToPx(10), 0, dpToPx(4))
             setTextColor(currentTheme.textPrimaryColor)
@@ -6236,28 +6403,28 @@ class MainActivity : AppCompatActivity() {
         val rgCastLayout = android.widget.RadioGroup(this).apply {
             orientation = android.widget.RadioGroup.VERTICAL
         }
-        val rbCastFit = android.widget.RadioButton(this).apply {
-            text = "Fit Viewport (Uncropped • Above Speedo)"
+        val rbCastFill = android.widget.RadioButton(this).apply {
+            text = "Fill Fluid Viewport (Default • Crisp GMap Fill)"
             setTextColor(currentTheme.textSecondaryColor)
             textSize = 12f
         }
-        val rbCastFill = android.widget.RadioButton(this).apply {
-            text = "Fill Safe Viewport (Top-Anchored • Above Speedo)"
+        val rbCastFit = android.widget.RadioButton(this).apply {
+            text = "Fit Entire Screen (Uncropped Letterbox)"
             setTextColor(currentTheme.textSecondaryColor)
             textSize = 12f
         }
         val rbCastRot90 = android.widget.RadioButton(this).apply {
-            text = "Auto-Panorama (Full 784px Wide • Above Speedo)"
+            text = "Auto-Panorama (Full 784px Top Strip)"
             setTextColor(currentTheme.textSecondaryColor)
             textSize = 12f
         }
-        rgCastLayout.addView(rbCastFit)
         rgCastLayout.addView(rbCastFill)
+        rgCastLayout.addView(rbCastFit)
         rgCastLayout.addView(rbCastRot90)
         when (appSettings.tftCastLayoutMode) {
-            AppSettings.CAST_LAYOUT_FILL -> rbCastFill.isChecked = true
+            AppSettings.CAST_LAYOUT_FIT -> rbCastFit.isChecked = true
             AppSettings.CAST_LAYOUT_ROT90 -> rbCastRot90.isChecked = true
-            else -> rbCastFit.isChecked = true
+            else -> rbCastFill.isChecked = true
         }
         container.addView(rgCastLayout)
 
@@ -6319,17 +6486,28 @@ class MainActivity : AppCompatActivity() {
                     rbConsoleLcd.isChecked -> AppSettings.CLUSTER_CONSOLE_LCD
                     else -> AppSettings.CLUSTER_CONSOLE_AUTO
                 }
-                val nextMode = if (rbLiveMap.isChecked) AppSettings.TFT_MODE_LIVE_MAP else AppSettings.TFT_MODE_HUD
+                val nextPrimaryMode = when {
+                    rbBluetoothMap.isChecked -> AppSettings.NAV_MODE_BLUETOOTH
+                    rbScreenMirror.isChecked -> AppSettings.NAV_MODE_SCREEN_MIRROR
+                    else -> AppSettings.NAV_MODE_TFT_MAP
+                }
+                appSettings.primaryNavMode = nextPrimaryMode
+                val nextMode = if (nextPrimaryMode == AppSettings.NAV_MODE_BLUETOOTH) {
+                    AppSettings.TFT_MODE_HUD
+                } else {
+                    AppSettings.TFT_MODE_LIVE_MAP
+                }
                 appSettings.tftMirrorMode = nextMode
                 appSettings.tftCastLayoutMode = when {
-                    rbCastFill.isChecked -> AppSettings.CAST_LAYOUT_FILL
+                    rbCastFit.isChecked -> AppSettings.CAST_LAYOUT_FIT
                     rbCastRot90.isChecked -> AppSettings.CAST_LAYOUT_ROT90
-                    else -> AppSettings.CAST_LAYOUT_FIT
+                    else -> AppSettings.CAST_LAYOUT_FILL
                 }
                 appSettings.isTftCastAutoOpenMapsEnabled = cbAutoOpenMaps.isChecked
                 appSettings.isTftCastAlignLeftEnabled = cbAlignLeft.isChecked
                 appSettings.isTftCastForceLandscapeEnabled = cbForceLandscape.isChecked
                 TftWifiMirrorManager.getInstance(this).switchHeadlessModeIfActive(nextMode)
+                refreshPrimaryModeButtons()
                 if (!isWifiEnabled()) {
                     showFeedback("TFT settings saved • Remember to turn on Wi-Fi before casting", isAlert = true)
                 } else {
@@ -6373,6 +6551,7 @@ class MainActivity : AppCompatActivity() {
         val tvPreviewStats = sheetView.findViewById<TextView>(R.id.tvNavPreviewStats)
         val btnStart = sheetView.findViewById<MaterialButton>(R.id.btnStartTftRoute)
         val btnMaps = sheetView.findViewById<MaterialButton>(R.id.btnLaunchGoogleMaps)
+        val btnScreenMirror = sheetView.findViewById<MaterialButton>(R.id.btnStartScreenMirrorRoute)
         val btnStop = sheetView.findViewById<MaterialButton>(R.id.btnStopTftRoute)
         val layoutRecentList = sheetView.findViewById<LinearLayout>(R.id.layoutRecentList)
 
@@ -6416,10 +6595,14 @@ class MainActivity : AppCompatActivity() {
             btnStop.visibility = View.GONE
 
             val wifiMgr = TftWifiMirrorManager.getInstance(this@MainActivity)
+            appSettings.primaryNavMode = AppSettings.NAV_MODE_TFT_MAP
+            appSettings.tftMirrorMode = AppSettings.TFT_MODE_LIVE_MAP
+            refreshPrimaryModeButtons()
             BikeBleForegroundService.startForLocationNavigation(this@MainActivity)
             if (wifiMgr.mirrorState.value.status == TftMirrorStatus.IDLE) {
-                appSettings.tftMirrorMode = AppSettings.TFT_MODE_LIVE_MAP
-                if (isAccountTabVisible.value || fullscreenTftDialog?.isShowing == true) {
+                if (bleManager.isConnectedToTftCluster() && isWifiEnabled() && getMissingTftWifiPermissions().isEmpty()) {
+                    startTftHudMirror()
+                } else if (isAccountTabVisible.value || fullscreenTftDialog?.isShowing == true) {
                     wifiMgr.startLocalDebugPreview()
                 }
             }
@@ -6557,22 +6740,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnMaps.setOnClickListener {
-            val q = etInput.text.toString().trim()
-            if (q.isNotBlank()) {
-                val gmmIntentUri = Uri.parse("google.navigation:q=" + Uri.encode(q))
-                val mapIntent = Intent(Intent.ACTION_VIEW, gmmIntentUri).apply {
-                    setPackage("com.google.android.apps.maps")
-                }
-                try {
-                    startActivity(mapIntent)
-                    dialog.dismiss()
-                } catch (_: Exception) {
-                    launchGoogleMapsRide()
-                }
-            } else {
-                launchGoogleMapsRide()
-                dialog.dismiss()
+            val q = etInput.text.toString().trim().ifBlank { null }
+            dialog.dismiss()
+            onBluetoothMappingModeClicked(destinationQuery = q)
+        }
+
+        btnScreenMirror.setOnClickListener {
+            val q = etInput.text.toString().trim().ifBlank {
+                currentState.takeIf { it.routeActive && it.destinationLabel.isNotBlank() }?.destinationLabel
             }
+            dialog.dismiss()
+            onScreenMirroringClicked(destinationQuery = q)
         }
 
         btnStop.setOnClickListener {
