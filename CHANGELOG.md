@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.31] - 2026-12-15
+
+### Improved & Added
+- **Emergency SOS SMS Messaging & Live GPS Pin (`EmergencySosMessenger.kt`, `bottom_sheet_emergency.xml`, `MainActivity.kt`)**:
+  - Added direct Emergency SOS SMS dispatch (`EmergencySosMessenger`) that formats rider identity, bike model/registration, blood group, medical notes, odometer, and live Google Maps GPS coordinates (`https://maps.google.com/?q=lat,lng`) using `SmsManager` (with API 31+ multi-SIM awareness), 3-second double-tap debounce, masked telemetry logging, and automatic `ACTION_SENDTO` Messages-app draft fallback if `SEND_SMS` permission or carrier SMS service is unavailable.
+  - Upgraded `bottom_sheet_emergency.xml` inside a scrollable `NestedScrollView` with a prominent **SOS Alert SMS + GPS Pin** action card (`cardSosSendSms`) displaying live ICE recipient & GPS fix readiness, plus a confirmation preview dialog allowing direct `SEND_SMS` dispatch (with inline runtime permission request for `SEND_SMS` / `ACCESS_FINE_LOCATION`) or opening the Messages draft.
+  - Added `EmergencySosMessengerTest` covering ICE shortcode rejection (`112`, `108`, `911`), SMS message payload construction, missing GPS handling, and debounce timing.
+
+---
+
 ## [1.3.30] - 2026-12-14
 
 ### Improved & Added
