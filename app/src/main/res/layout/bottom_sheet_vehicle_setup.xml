@@ -30,7 +30,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="4dp"
         android:layout_marginBottom="16dp"
-        android:text="Calibrate tire pressures, tank capacity and emergency SOS for your exact Bajaj or Rouser model."
+        android:text="Calibrate regional currency, fuel price, navigation app, and SOS helplines for your Pulsar NS400Z."
         android:textColor="@color/text_secondary"
         android:textSize="12sp" />
 
@@ -46,26 +46,6 @@
 
     <Spinner
         android:id="@+id/spinnerCountry"
-        android:layout_width="match_parent"
-        android:layout_height="50dp"
-        android:layout_marginTop="6dp"
-        android:layout_marginBottom="14dp"
-        android:background="@drawable/bg_obsidian_input"
-        android:paddingHorizontal="12dp"
-        android:popupBackground="@color/surface_card" />
-
-    <!-- Bike Model Selection -->
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:letterSpacing="0.06"
-        android:text="MOTORCYCLE MODEL"
-        android:textColor="@color/text_tertiary"
-        android:textSize="11sp"
-        android:textStyle="bold" />
-
-    <Spinner
-        android:id="@+id/spinnerModel"
         android:layout_width="match_parent"
         android:layout_height="50dp"
         android:layout_marginTop="6dp"
@@ -147,7 +127,7 @@
                 android:id="@+id/tvPreviewTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Pulsar NS200 Specs Preview"
+                android:text="Pulsar NS400Z Specs Preview"
                 android:textColor="@color/wine_red_light"
                 android:textSize="13sp"
                 android:textStyle="bold" />
@@ -157,7 +137,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="4dp"
-                android:text="199.5cc Triple Spark 4V Liquid-Cooled"
+                android:text="373.3cc DOHC 4V Liquid-Cooled"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp" />
 

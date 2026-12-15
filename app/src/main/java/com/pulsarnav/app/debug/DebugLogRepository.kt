@@ -368,7 +368,7 @@ object DebugLogRepository {
 
     fun inferCharacteristicShortId(bytes: ByteArray): String = when (bytes.size) {
         OtcPacketBuilder.TBT_PACKET_SIZE -> "0110"
-        OtcPacketBuilder.GENERAL_PACKET_SIZE, OtcPacketBuilder.GENERAL_LEGACY_SIZE -> "0210"
+        OtcPacketBuilder.GENERAL_PACKET_SIZE -> "0210"
         OtcPacketBuilder.MISSED_CALL_PACKET_SIZE -> "0310"
         OtcPacketBuilder.ALERT_PACKET_SIZE, 40 -> "0410"
         OtcPacketBuilder.PLAYLIST_PACKET_SIZE -> "0510"
@@ -450,35 +450,26 @@ object DebugLogRepository {
     }
 
     private fun summarizeGeneralPacket(b: ByteArray): String {
-        if (b.size < OtcPacketBuilder.GENERAL_LEGACY_SIZE) return "General malformed (${b.size}B)"
-        val isV2 = b.size >= OtcPacketBuilder.GENERAL_PACKET_SIZE
+        if (b.size < OtcPacketBuilder.GENERAL_PACKET_SIZE) return "General malformed (${b.size}B)"
         val callCode = b[1].toInt() and 0x0F
         val callName = CallState.entries.firstOrNull { it.value == callCode }?.name ?: "CALL_$callCode"
-        val batBars = if (isV2) (b[1].toInt() ushr 4) and 0x03 else (b[1].toInt() ushr 3) and 0x07
+        val batBars = (b[1].toInt() ushr 4) and 0x03
         val vol = b[0].toInt() and 0x0F
         val sig = b[2].toInt() and 0x07
         val accAck = b[4].toInt() and 0xFF
         val rejAck = b[5].toInt() and 0xFF
         val smsAck = b[6].toInt() and 0xFF
-        val variant = if (isV2) "V2" else "Legacy"
         val hasCaller = (b[18].toInt() and 0xFF) != 0
         val caller = if (hasCaller) {
-            val lenOffset = if (isV2) 19 else 20
-            val dataOffset = if (isV2) 20 else 21
-            val maxLen = if (isV2) 32 else 30
-            val callerLen = (b[lenOffset].toInt() and 0xFF).coerceIn(0, maxLen)
-            if (callerLen > 0 && dataOffset + callerLen <= b.size) {
-                String(b, dataOffset, callerLen, StandardCharsets.UTF_8).trim()
+            val callerLen = (b[19].toInt() and 0xFF).coerceIn(0, 32)
+            if (callerLen > 0 && 20 + callerLen <= b.size) {
+                String(b, 20, callerLen, StandardCharsets.UTF_8).trim()
             } else ""
         } else ""
         val callerPart = if (caller.isNotEmpty()) " caller=\"${maskPersonName(caller)}\"" else ""
-        val missedInfo = if (isV2) {
-            val missed = b[13].toInt() and 0xFF
-            " missed=$missed$callerPart"
-        } else {
-            callerPart
-        }
-        return "0210 $variant $callName vol=$vol/15 bat=$batBars sig=$sig ack(a=$accAck,r=$rejAck,s=$smsAck)$missedInfo"
+        val missed = b[13].toInt() and 0xFF
+        val missedInfo = " missed=$missed$callerPart"
+        return "0210 V2 $callName vol=$vol/15 bat=$batBars sig=$sig ack(a=$accAck,r=$rejAck,s=$smsAck)$missedInfo"
     }
 
     private fun summarizeMissedCallPacket(b: ByteArray): String {

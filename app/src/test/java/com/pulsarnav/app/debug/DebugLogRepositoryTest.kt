@@ -86,7 +86,7 @@ class DebugLogRepositoryTest {
         )
         val tbtSummary = DebugLogRepository.summarizeBlePacket(tbt)
         assertTrue(tbtSummary.contains("0110"))
-        assertTrue(tbtSummary.contains("TURN_LEFT*"))
+        assertTrue(tbtSummary.contains("TURN_LEFT"))
         assertTrue(tbtSummary.contains("80m"))
         assertTrue(tbtSummary.contains("MG Road"))
 

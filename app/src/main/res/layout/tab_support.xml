@@ -586,7 +586,7 @@
                     android:layout_height="1dp"
                     android:background="@color/surface_border_subtle" />
 
-                <!-- Vehicle Manual & NS200 Specs -->
+                <!-- Vehicle Manual & NS400Z Specs -->
                 <LinearLayout
                     android:id="@+id/rowManual"
                     android:layout_width="match_parent"

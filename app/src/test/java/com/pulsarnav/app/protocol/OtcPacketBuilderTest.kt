@@ -42,8 +42,8 @@ class OtcPacketBuilderTest {
     }
 
     @Test
-    fun buildTbtFrame_blinksUnder100mExceptDestination() {
-        val normalTurn = OtcPacketBuilder.buildTbtFrame(
+    fun buildTbtFrame_usesRawTftOpcodesWithoutLcdBlinkingOffset() {
+        val nearTurn = OtcPacketBuilder.buildTbtFrame(
             type = 1,
             maneuverIcon = Maneuver.TURN_LEFT.opcode.toInt(),
             stepMeters = 80,
@@ -53,11 +53,11 @@ class OtcPacketBuilderTest {
             isAm = true,
             streetText = "MG Road"
         )
-        assertEquals((Maneuver.TURN_LEFT.opcode.toInt() + 32).toByte(), normalTurn[1])
-        assertEquals(1, normalTurn[0].toInt() and 0x01)
-        assertEquals(0x10, normalTurn[0].toInt() and 0x10) // step in meters
-        assertEquals(0x04, normalTurn[12].toInt() and 0x0C) // gpsActive = 1
-        assertChecksumValid(normalTurn, 47)
+        assertEquals(Maneuver.TURN_LEFT.opcode, nearTurn[1])
+        assertEquals(1, nearTurn[0].toInt() and 0x01)
+        assertEquals(0x10, nearTurn[0].toInt() and 0x10) // step in meters
+        assertEquals(0x04, nearTurn[12].toInt() and 0x0C) // gpsActive = 1
+        assertChecksumValid(nearTurn, 47)
 
         val arrived = OtcPacketBuilder.buildTbtFrame(
             type = 1,
@@ -68,28 +68,6 @@ class OtcPacketBuilderTest {
         )
         assertEquals(Maneuver.DESTINATION_REACHED.opcode, arrived[1])
         assertChecksumValid(arrived, 47)
-    }
-
-    @Test
-    fun buildTbtFrame_tftClusterDoesNotOffsetIconUnder100m() {
-        val lcdTurn = OtcPacketBuilder.buildTbtFrame(
-            type = 1,
-            maneuverIcon = Maneuver.TURN_LEFT.opcode.toInt(),
-            stepMeters = 80,
-            totalMeters = 1200,
-            isTft = false
-        )
-        assertEquals((Maneuver.TURN_LEFT.opcode.toInt() + 32).toByte(), lcdTurn[1])
-
-        val tftTurn = OtcPacketBuilder.buildTbtFrame(
-            type = 1,
-            maneuverIcon = Maneuver.TURN_LEFT.opcode.toInt(),
-            stepMeters = 80,
-            totalMeters = 1200,
-            isTft = true
-        )
-        assertEquals(Maneuver.TURN_LEFT.opcode, tftTurn[1])
-        assertChecksumValid(tftTurn, 47)
     }
 
     @Test
@@ -156,25 +134,6 @@ class OtcPacketBuilderTest {
         assertChecksumValid(p1, 88)
         assertChecksumValid(p2, 88)
         assertNotEquals(p1[54], p2[54])
-    }
-
-    @Test
-    fun buildGeneralPacketLegacy_has55BytesAndAcceptsCallAcks() {
-        val frame = OtcPacketBuilder.buildGeneralPacketLegacy(
-            batteryPercent = 65,
-            callState = CallState.ACTIVE_CALL,
-            callerName = "Mom",
-            callRejectAck = 4,
-            callRejectSmsAck = 1,
-            missedCallCount = 3
-        )
-        assertEquals(OtcPacketBuilder.GENERAL_LEGACY_SIZE, frame.size)
-        assertEquals(1.toByte(), frame[3])
-        assertEquals(0.toByte(), frame[4])
-        assertEquals(4.toByte(), frame[5])
-        assertEquals(1.toByte(), frame[6])
-        assertEquals(3.toByte(), frame[13])
-        assertChecksumValid(frame, 54)
     }
 
     @Test
@@ -417,17 +376,12 @@ class OtcPacketBuilderTest {
     }
 
     @Test
-    fun vehicleCatalog_containsNs400zProfile() {
+    fun vehicleCatalog_isFocusedOnNs400zTft() {
+        assertEquals(1, VehicleCatalog.MODELS.size)
         val model = VehicleCatalog.getModelById("ns400z")
         assertEquals("ns400z", model.id)
         assertEquals("Pulsar NS400Z", model.name)
-        assertEquals(com.pulsarnav.app.data.ClusterHardwareType.TFT_COLOR_ONLY, model.clusterType)
-
-        val ns125 = VehicleCatalog.getModelById("ns125")
-        assertEquals(com.pulsarnav.app.data.ClusterHardwareType.LCD_MONOCHROME_ONLY, ns125.clusterType)
-
-        val ns200 = VehicleCatalog.getModelById("ns200")
-        assertEquals(com.pulsarnav.app.data.ClusterHardwareType.DUAL_LCD_OR_TFT, ns200.clusterType)
+        assertEquals(VehicleCatalog.NS400Z, VehicleCatalog.getModelById("unknown_model"))
     }
 
     private fun assertChecksumValid(packet: ByteArray, checksumIndex: Int) {

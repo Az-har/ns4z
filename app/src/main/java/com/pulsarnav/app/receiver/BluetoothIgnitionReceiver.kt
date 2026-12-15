@@ -76,7 +76,7 @@ class BluetoothIgnitionReceiver : BroadcastReceiver() {
 
     private fun isBikeDevice(name: String, address: String, context: Context): Boolean {
         val lower = name.lowercase()
-        if (lower.contains("bajaj") || lower.contains("pulsar") || lower.contains("ns400") || lower.contains("ns200") || lower.contains("cluster")) {
+        if (lower.contains("bajaj") || lower.contains("pulsar") || lower.contains("rouser") || lower.contains("ns400") || lower.contains("1854") || lower.contains("cluster")) {
             return true
         }
         val savedMac = AppSettings.getInstance(context).lastConnectedBikeMac

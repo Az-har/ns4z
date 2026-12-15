@@ -304,7 +304,7 @@ class MainActivity : AppCompatActivity() {
         if (!isDeviceLocationEnabled()) {
             MaterialAlertDialogBuilder(this, R.style.ObsidianAlertDialog)
                 .setTitle("Turn On Location (GPS)")
-                .setMessage("PulsarNav needs phone Location turned ON for Open TFT Map tracking and route directions.")
+                .setMessage("NS4Z needs phone Location turned ON for Open TFT Map tracking and route directions.")
                 .setPositiveButton("Location Settings") { _, _ ->
                     try {
                         startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
@@ -1426,12 +1426,12 @@ class MainActivity : AppCompatActivity() {
 
         binding.tabSettings.btnSyncPhonebookCalls.setOnClickListener {
             provideHapticFeedback()
-            if (bleManager.isConnectedToTftCluster()) {
+            if (bleManager.isLinkReady) {
                 bleManager.syncPhonebookAndCalls()
                 bleManager.dispatchPlaylistInfoOnBle()
-                showFeedback("Syncing Favs, Call Log & Playlist to cluster...")
+                showFeedback("Syncing Favs, Call Log & Playlist to NS400Z TFT...")
             } else {
-                showFeedback("Phonebook & Playlist sync is only available on Color TFT clusters (NS400Z)", isAlert = true)
+                showFeedback("Connect to your NS400Z TFT via Bluetooth first", isAlert = true)
             }
         }
 
@@ -1615,7 +1615,7 @@ class MainActivity : AppCompatActivity() {
             showRsaDialog()
         }
 
-        // Vehicle Manual & NS200 Specs
+        // Vehicle Manual & NS400Z Specs
         binding.tabSupport.rowManual.setOnClickListener {
             provideHapticFeedback()
             showManualDialog()
@@ -2986,7 +2986,7 @@ class MainActivity : AppCompatActivity() {
             subtitle = "Quick Owner's Handbook & Service Specs",
             bodyText = body,
             primaryLabel = "Got It",
-            secondaryLabel = "Change Model",
+            secondaryLabel = "Region & Nav",
             onSecondaryClick = { showVehicleSetupBottomSheet() }
         )
     }
@@ -4489,7 +4489,7 @@ class MainActivity : AppCompatActivity() {
     private fun showNotificationAccessDialog(onContinueAnyway: (() -> Unit)? = null) {
         MaterialAlertDialogBuilder(this, R.style.ObsidianAlertDialog)
             .setTitle("Navigation Interceptor Access")
-            .setMessage("Android requires Notification Access for PulsarNav so it can intercept turn-by-turn navigation arrows from Google Maps, Waze, and Android Auto and stream them directly to your Pulsar motorcycle cluster.\n\nPlease enable PulsarNav on the next screen.")
+            .setMessage("Android requires Notification Access for NS4Z so it can intercept turn-by-turn navigation arrows from Google Maps, Waze, and Android Auto and stream them directly to your Pulsar NS400Z TFT cluster.\n\nPlease enable NS4Z on the next screen.")
             .setPositiveButton("Open Settings") { _, _ ->
                 openNotificationListenerSettings()
             }
@@ -5087,10 +5087,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startTftHudMirror() {
-        if (bleManager.isLinkReady && !bleManager.isConnectedToTftCluster()) {
-            showFeedback("Wi-Fi mirroring is for 5\" TFT clusters (NS400Z). LCD clusters receive navigation via Bluetooth.", isAlert = true)
-            return
-        }
         if (!isWifiEnabled()) {
             promptEnableWifi(PendingWifiActionType.MIRROR_HUD) { startTftHudMirror() }
             return
@@ -5106,10 +5102,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun checkLandscapeAndLaunchCast() {
-        if (bleManager.isLinkReady && !bleManager.isConnectedToTftCluster()) {
-            showFeedback("Wi-Fi screen cast is for 5\" TFT clusters (NS400Z). LCD clusters receive navigation via Bluetooth.", isAlert = true)
-            return
-        }
         if (!isWifiEnabled()) {
             promptEnableWifi(PendingWifiActionType.LIVE_CAST) { checkLandscapeAndLaunchCast() }
             return
@@ -5117,7 +5109,7 @@ class MainActivity : AppCompatActivity() {
         if (appSettings.isTftCastForceLandscapeEnabled && !android.provider.Settings.System.canWrite(this)) {
             com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
                 .setTitle("Allow Auto-Landscape")
-                .setMessage("To automatically rotate your screen and navigation apps into landscape during TFT Live Cast, PulsarNav needs the 'Modify system settings' permission.")
+                .setMessage("To automatically rotate your screen and navigation apps into landscape during TFT Live Cast, NS4Z needs the 'Modify system settings' permission.")
                 .setPositiveButton("Allow") { _, _ ->
                     try {
                         startActivity(
@@ -5567,7 +5559,6 @@ class MainActivity : AppCompatActivity() {
         sheet.setContentView(sheetView)
 
         val spinnerCountry = sheetView.findViewById<Spinner>(R.id.spinnerCountry)
-        val spinnerModel = sheetView.findViewById<Spinner>(R.id.spinnerModel)
         val btnNavGmaps = sheetView.findViewById<MaterialButton>(R.id.btnNavGoogleMaps)
         val btnNavWaze = sheetView.findViewById<MaterialButton>(R.id.btnNavWaze)
         val tvPreviewTitle = sheetView.findViewById<TextView>(R.id.tvPreviewTitle)
@@ -5592,18 +5583,6 @@ class MainActivity : AppCompatActivity() {
             it.code.equals(appSettings.selectedCountryCode, ignoreCase = true)
         }.coerceAtLeast(0)
         spinnerCountry?.setSelection(activeCountryIndex)
-
-        // Setup Model Spinner
-        val modelNames = VehicleCatalog.MODELS.map {
-            "[${it.series}] ${it.name}"
-        }
-        val modelAdapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, modelNames)
-        spinnerModel?.adapter = modelAdapter
-
-        val activeModelIndex = VehicleCatalog.MODELS.indexOfFirst {
-            it.id.equals(appSettings.selectedModelId, ignoreCase = true)
-        }.coerceAtLeast(0)
-        spinnerModel?.setSelection(activeModelIndex)
 
         // Setup Nav App Selection
         var selectedNavApp = appSettings.preferredNavApp
@@ -5640,12 +5619,11 @@ class MainActivity : AppCompatActivity() {
             updateNavAppButtons()
         }
 
-        // Function to refresh the live preview card
+        // Function to refresh the live NS400Z preview card
         fun refreshPreview() {
             val cIdx = (spinnerCountry?.selectedItemPosition ?: 0).coerceIn(0, VehicleCatalog.COUNTRIES.lastIndex)
-            val mIdx = (spinnerModel?.selectedItemPosition ?: 0).coerceIn(0, VehicleCatalog.MODELS.lastIndex)
             val country = VehicleCatalog.COUNTRIES[cIdx]
-            val model = VehicleCatalog.MODELS[mIdx]
+            val model = VehicleCatalog.NS400Z
             val bikeDisplayName = VehicleCatalog.getLocalizedBikeName(model, country)
 
             tvPreviewTitle?.text = "$bikeDisplayName Specs Preview"
@@ -5664,15 +5642,13 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(p0: AdapterView<*>?) {}
         }
         spinnerCountry?.onItemSelectedListener = listener
-        spinnerModel?.onItemSelectedListener = listener
         refreshPreview()
 
         btnSave?.setOnClickListener {
             provideHapticFeedback()
             val cIdx = (spinnerCountry?.selectedItemPosition ?: 0).coerceIn(0, VehicleCatalog.COUNTRIES.lastIndex)
-            val mIdx = (spinnerModel?.selectedItemPosition ?: 0).coerceIn(0, VehicleCatalog.MODELS.lastIndex)
             val country = VehicleCatalog.COUNTRIES[cIdx]
-            val model = VehicleCatalog.MODELS[mIdx]
+            val model = VehicleCatalog.NS400Z
 
             appSettings.applyBikeAndCountrySelection(model.id, country.code)
             appSettings.preferredNavApp = selectedNavApp
@@ -5752,21 +5728,19 @@ class MainActivity : AppCompatActivity() {
                         stopStatusDotPulse(binding.tabCockpit.viewStatusDot)
                         stopStatusDotPulse(binding.viewTopConnectionDot)
                         BikeBleForegroundService.start(this@MainActivity)
-                        val isTft = bleManager.isConnectedToTftCluster()
-                        val clusterTypeLabel = if (isTft) "TFT" else "LCD"
                         binding.tabCockpit.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_connected)
-                        binding.tabCockpit.tvConnectionStatus.text = "Connected ($clusterTypeLabel) • ${state.deviceName}"
+                        binding.tabCockpit.tvConnectionStatus.text = "Connected (TFT) • ${state.deviceName}"
                         binding.tabCockpit.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
-                        binding.tabCockpit.tvSubStatus.text = "Cluster synced (${state.address})"
+                        binding.tabCockpit.tvSubStatus.text = "NS400Z TFT synced (${state.address})"
                         binding.tabCockpit.tvSubStatus.setTextColor(currentTheme.textSecondaryColor)
                         binding.tabCockpit.btnScan.text = "Disconnect"
                         binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
                         binding.tabCockpit.btnScan.setTextColor(currentTheme.accentColor)
                         binding.tabCockpit.layoutDeviceList.visibility = View.GONE
-                        binding.tabSettings.btnSyncPhonebookCalls.visibility = if (isTft) View.VISIBLE else View.GONE
+                        binding.tabSettings.btnSyncPhonebookCalls.visibility = View.VISIBLE
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_connected)
-                        binding.tvTopConnectionStatus.text = if (isTft) "TFT CONNECTED" else "LCD CONNECTED"
+                        binding.tvTopConnectionStatus.text = "TFT CONNECTED"
                         binding.tvTopConnectionStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_connected))
 
                         recordSyncTime()
@@ -5817,9 +5791,7 @@ class MainActivity : AppCompatActivity() {
         val mirrorManager = TftWifiMirrorManager.getInstance(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
-                combine(mirrorManager.mirrorState, bleManager.connectionState) { mirror, ble ->
-                    mirror to ble
-                }.collectLatest { (mirror, ble) ->
+                mirrorManager.mirrorState.collectLatest { mirror ->
                 val active = mirror.status != TftMirrorStatus.IDLE && mirror.status != TftMirrorStatus.ERROR
                 val dotRes = when (mirror.status) {
                     TftMirrorStatus.STREAMING, TftMirrorStatus.TCP_CONNECTED_IDLE -> R.color.status_connected
@@ -5833,16 +5805,8 @@ class MainActivity : AppCompatActivity() {
                         TftPasswordGenerator.deriveDefaultSsid(bleManager.getConnectedClusterName(), appSettings.tftWifiVin)
                     }
                 }
-                val isOtcConnected = (ble is BleConnectionState.Connected) && !bleManager.isConnectedToTftCluster()
-
                 binding.tabCockpit.tvTftWifiStatus.text = when (mirror.status) {
-                    TftMirrorStatus.IDLE -> {
-                        if (isOtcConnected) {
-                            "OTC LCD cluster connected • Wi-Fi mirror is for TFT (NS400Z)"
-                        } else {
-                            "Idle • Target $targetSsid (800×480)"
-                        }
-                    }
+                    TftMirrorStatus.IDLE -> "Idle • Target $targetSsid (800×480)"
                     TftMirrorStatus.CONNECTING_WIFI -> "Joining SoftAP $targetSsid..."
                     TftMirrorStatus.WIFI_CONNECTED_WAITING_TCP -> "Wi-Fi linked (${mirror.clusterHost}) • Waiting for TCP 5558"
                     TftMirrorStatus.TCP_CONNECTED_IDLE -> "Cluster TCP ready (${mirror.clusterHost}) • Idle"
@@ -5918,8 +5882,8 @@ class MainActivity : AppCompatActivity() {
                     else -> "3) Screen Mirroring  •  Google Maps Cast (Opens GMap First)"
                 }
                 binding.tabCockpit.btnModeBluetoothMap.isEnabled = !isHandshaking
-                binding.tabCockpit.btnToggleTftHudMirror.isEnabled = !isHandshaking && !isOtcConnected
-                binding.tabCockpit.btnCastLiveScreen.isEnabled = !isHandshaking && !isOtcConnected
+                binding.tabCockpit.btnToggleTftHudMirror.isEnabled = !isHandshaking
+                binding.tabCockpit.btnCastLiveScreen.isEnabled = !isHandshaking
                 refreshPrimaryModeButtons()
 
                 val isLiveCast = active && mirror.source == TftMirrorSource.LIVE_SCREEN_CAST
@@ -6069,7 +6033,7 @@ class MainActivity : AppCompatActivity() {
                     val filtered = DebugLogRepository.filterEntries(DebugLogRepository.entries.value, activeDebugFilter)
                     val formatted = DebugLogRepository.formatLogsForExport(
                         filtered,
-                        headerInfo = "${bleManager.getDebugDiagnosticsSummary()} • Model=${appSettings.selectedModelId}"
+                        headerInfo = "${bleManager.getDebugDiagnosticsSummary()} • Model=NS400Z_TFT"
                     )
                     filtered.size to formatted
                 }
@@ -6538,7 +6502,7 @@ class MainActivity : AppCompatActivity() {
     private fun shareDebugLogText() {
         val entriesSnapshot = DebugLogRepository.entries.value
         val filterSnapshot = activeDebugFilter
-        val header = "NS4Z v${com.pulsarnav.app.BuildConfig.VERSION_NAME} • Model=${appSettings.selectedModelId} • ${bleManager.getDebugDiagnosticsSummary()}"
+        val header = "NS4Z v${com.pulsarnav.app.BuildConfig.VERSION_NAME} • Model=NS400Z_TFT • ${bleManager.getDebugDiagnosticsSummary()}"
         lifecycleScope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) {
@@ -6660,42 +6624,6 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: android.text.Editable?) { refreshPreview() }
         })
         container.addView(tvPreview)
-
-        val tvConsoleHeader = android.widget.TextView(this).apply {
-            text = "Cluster Hardware Type (LCD vs TFT):"
-            textSize = 12f
-            setPadding(0, dpToPx(12), 0, dpToPx(4))
-            setTextColor(currentTheme.textPrimaryColor)
-        }
-        container.addView(tvConsoleHeader)
-
-        val rgConsoleType = android.widget.RadioGroup(this).apply {
-            orientation = android.widget.RadioGroup.VERTICAL
-        }
-        val rbConsoleAuto = android.widget.RadioButton(this).apply {
-            text = "Auto-Detect (GATT Hardware Check • Any Bajaj Model)"
-            setTextColor(currentTheme.textSecondaryColor)
-            textSize = 12f
-        }
-        val rbConsoleTft = android.widget.RadioButton(this).apply {
-            text = "Force Color TFT (NS400Z / NS200 TFT / N250 TFT)"
-            setTextColor(currentTheme.textSecondaryColor)
-            textSize = 12f
-        }
-        val rbConsoleLcd = android.widget.RadioButton(this).apply {
-            text = "Force Monochrome LCD (NS200 LCD / N250 LCD / Dominar)"
-            setTextColor(currentTheme.textSecondaryColor)
-            textSize = 12f
-        }
-        rgConsoleType.addView(rbConsoleAuto)
-        rgConsoleType.addView(rbConsoleTft)
-        rgConsoleType.addView(rbConsoleLcd)
-        when (appSettings.clusterConsoleType) {
-            AppSettings.CLUSTER_CONSOLE_TFT -> rbConsoleTft.isChecked = true
-            AppSettings.CLUSTER_CONSOLE_LCD -> rbConsoleLcd.isChecked = true
-            else -> rbConsoleAuto.isChecked = true
-        }
-        container.addView(rgConsoleType)
 
         val tvModeHeader = android.widget.TextView(this).apply {
             text = "Primary Map & Display Priority:"
@@ -6822,11 +6750,6 @@ class MainActivity : AppCompatActivity() {
                 appSettings.tftWifiSsid = etSsid.text.toString().trim()
                 appSettings.tftWifiVin = etVin.text.toString().trim()
                 appSettings.tftWifiPassphrase = etPass.text.toString().trim()
-                appSettings.clusterConsoleType = when {
-                    rbConsoleTft.isChecked -> AppSettings.CLUSTER_CONSOLE_TFT
-                    rbConsoleLcd.isChecked -> AppSettings.CLUSTER_CONSOLE_LCD
-                    else -> AppSettings.CLUSTER_CONSOLE_AUTO
-                }
                 val nextPrimaryMode = when {
                     rbBluetoothMap.isChecked -> AppSettings.NAV_MODE_BLUETOOTH
                     rbScreenMirror.isChecked -> AppSettings.NAV_MODE_SCREEN_MIRROR
@@ -6985,7 +6908,7 @@ class MainActivity : AppCompatActivity() {
             refreshPrimaryModeButtons()
             BikeBleForegroundService.startForLocationNavigation(this@MainActivity)
             if (wifiMgr.mirrorState.value.status == TftMirrorStatus.IDLE) {
-                if (bleManager.isConnectedToTftCluster() && isWifiEnabled() && getMissingTftWifiPermissions().isEmpty()) {
+                if (bleManager.isLinkReady && isWifiEnabled() && getMissingTftWifiPermissions().isEmpty()) {
                     startTftHudMirror()
                 } else if (isAccountTabVisible.value || fullscreenTftDialog?.isShowing == true) {
                     wifiMgr.startLocalDebugPreview()

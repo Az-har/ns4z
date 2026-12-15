@@ -123,8 +123,8 @@ object TftPasswordGenerator {
     fun deriveDefaultSsid(bleDeviceName: String?, vin: String?): String {
         val cleanName = bleDeviceName?.trim().orEmpty()
         if (cleanName.startsWith("PULSAR", ignoreCase = true) ||
-            cleanName.startsWith("BAJAJ", ignoreCase = true) ||
-            cleanName.startsWith("DOMINAR", ignoreCase = true)
+            cleanName.startsWith("ROUSER", ignoreCase = true) ||
+            cleanName.startsWith("BAJAJ", ignoreCase = true)
         ) {
             return cleanName
         }

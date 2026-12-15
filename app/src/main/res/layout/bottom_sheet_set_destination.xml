@@ -55,7 +55,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Configure 1-tap glove navigation for your Pulsar NS200"
+                android:text="Configure 1-tap glove navigation for your Pulsar NS400Z"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>

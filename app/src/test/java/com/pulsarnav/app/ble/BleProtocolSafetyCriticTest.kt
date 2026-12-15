@@ -11,32 +11,24 @@ class BleProtocolSafetyCriticTest {
     fun fitsSingleAttWrite_blocksOversizedWriteWithoutResponseAndWriteDefault() {
         assertFalse(
             BleProtocolSafety.fitsSingleAttWrite(
-                isTft = false,
-                isWriteTypeDefault = false,
                 packetSize = 48,
                 negotiatedMtu = 23
             )
         )
         assertTrue(
             BleProtocolSafety.fitsSingleAttWrite(
-                isTft = false,
-                isWriteTypeDefault = false,
                 packetSize = 20,
                 negotiatedMtu = 23
             )
         )
         assertTrue(
             BleProtocolSafety.fitsSingleAttWrite(
-                isTft = true,
-                isWriteTypeDefault = false,
                 packetSize = 177,
                 negotiatedMtu = 180
             )
         )
         assertFalse(
             BleProtocolSafety.fitsSingleAttWrite(
-                isTft = true,
-                isWriteTypeDefault = true,
                 packetSize = 177,
                 negotiatedMtu = 179
             )

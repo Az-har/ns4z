@@ -112,7 +112,7 @@
                             android:id="@+id/tvBikeName"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Bajaj Cluster"
+                            android:text="Pulsar NS400Z"
                             android:textColor="@color/text_primary"
                             android:textSize="15sp"
                             android:textStyle="bold" />
@@ -122,7 +122,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Add Number Plate • BS6 DTS-i"
+                            android:text="Add Number Plate • 373cc TFT"
                             android:textColor="@color/text_tertiary"
                             android:textSize="12sp" />
                     </LinearLayout>
@@ -135,7 +135,7 @@
                         android:background="@drawable/pill_badge"
                         android:paddingHorizontal="10dp"
                         android:paddingVertical="5dp"
-                        android:text="Model"
+                        android:text="Region"
                         android:textColor="@color/wine_red_light"
                         android:textSize="11sp"
                         android:textStyle="bold" />
@@ -1974,7 +1974,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:lineSpacingExtra="2dp"
-                    android:text="Legal Disclaimer:\nNS4Z is an independent project and is NOT affiliated with, authorized, sponsored, or endorsed by Bajaj Auto Limited or OTC Engineering. 'Bajaj', 'Pulsar', 'Dominar', and 'Rouser' are registered trademarks of Bajaj Auto Limited. 'Google Maps' is a registered trademark of Google LLC. All trademarks are used solely for descriptive compatibility purposes."
+                    android:text="Legal Disclaimer:\nNS4Z is an independent project for the Bajaj Pulsar NS400Z TFT and is NOT affiliated with, authorized, sponsored, or endorsed by Bajaj Auto Limited or OTC Engineering. 'Bajaj', 'Pulsar', and 'Rouser' are registered trademarks of Bajaj Auto Limited. 'Google Maps' is a registered trademark of Google LLC. All trademarks are used solely for descriptive compatibility purposes."
                     android:textColor="@color/text_tertiary"
                     android:textSize="10sp" />
             </LinearLayout>

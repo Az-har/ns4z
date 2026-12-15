@@ -91,11 +91,6 @@ class AppSettings(context: Context) {
         const val KEY_TFT_MAP_ZOOM = "tft_map_zoom"
         const val KEY_TFT_MAP_HEADING_UP = "tft_map_heading_up"
         const val KEY_AUTO_WIFI_MIRROR_ENABLED = "auto_wifi_mirror_enabled"
-        const val KEY_CLUSTER_CONSOLE_TYPE = "cluster_console_type"
-
-        const val CLUSTER_CONSOLE_AUTO = "auto"
-        const val CLUSTER_CONSOLE_TFT = "tft"
-        const val CLUSTER_CONSOLE_LCD = "lcd"
 
         // Ordered map & display priority modes:
         // 1) Bluetooth Mapping (BLE TBT + GMap/HUD)
@@ -436,9 +431,9 @@ class AppSettings(context: Context) {
         }
 
     var selectedModelId: String
-        get() = prefs.getString(KEY_SELECTED_MODEL_ID, "ns200") ?: "ns200"
-        set(value) {
-            prefs.edit().putString(KEY_SELECTED_MODEL_ID, value).apply()
+        get() = "ns400z"
+        set(@Suppress("UNUSED_PARAMETER") value) {
+            prefs.edit().putString(KEY_SELECTED_MODEL_ID, "ns400z").apply()
         }
 
     var selectedCountryCode: String
@@ -473,13 +468,13 @@ class AppSettings(context: Context) {
         return VehicleCatalog.getCountryByCode(selectedCountryCode)
     }
 
-    fun applyBikeAndCountrySelection(modelId: String, countryCode: String) {
+    fun applyBikeAndCountrySelection(@Suppress("UNUSED_PARAMETER") modelId: String = "ns400z", countryCode: String) {
         val previousCountry = selectedCountryCode
-        selectedModelId = modelId
+        selectedModelId = "ns400z"
         selectedCountryCode = countryCode
         isSetupCompleted = true
 
-        val model = VehicleCatalog.getModelById(modelId)
+        val model = VehicleCatalog.NS400Z
         val country = VehicleCatalog.getCountryByCode(countryCode)
 
         bikeName = VehicleCatalog.getLocalizedBikeName(model, country)
@@ -496,7 +491,7 @@ class AppSettings(context: Context) {
     }
 
     var bikeName: String
-        get() = prefs.getString(KEY_BIKE_NAME, "Pulsar NS200") ?: "Pulsar NS200"
+        get() = prefs.getString(KEY_BIKE_NAME, "Pulsar NS400Z") ?: "Pulsar NS400Z"
         set(value) {
             prefs.edit().putString(KEY_BIKE_NAME, value).apply()
         }
@@ -508,7 +503,7 @@ class AppSettings(context: Context) {
         }
 
     var bikeModelSpec: String
-        get() = prefs.getString(KEY_BIKE_SPEC, "BS6 DTS-i 200cc") ?: "BS6 DTS-i 200cc"
+        get() = prefs.getString(KEY_BIKE_SPEC, "373.3cc DOHC 4V • 5\" Color TFT") ?: "373.3cc DOHC 4V • 5\" Color TFT"
         set(value) {
             prefs.edit().putString(KEY_BIKE_SPEC, value).apply()
         }
@@ -681,20 +676,6 @@ class AppSettings(context: Context) {
         get() = getSafeBoolean(KEY_AUTO_WIFI_MIRROR_ENABLED, true)
         set(value) {
             prefs.edit().putBoolean(KEY_AUTO_WIFI_MIRROR_ENABLED, value).apply()
-        }
-
-    var clusterConsoleType: String
-        get() = when (getSafeString(KEY_CLUSTER_CONSOLE_TYPE, CLUSTER_CONSOLE_AUTO)) {
-            CLUSTER_CONSOLE_TFT -> CLUSTER_CONSOLE_TFT
-            CLUSTER_CONSOLE_LCD -> CLUSTER_CONSOLE_LCD
-            else -> CLUSTER_CONSOLE_AUTO
-        }
-        set(value) {
-            val normalized = when (value) {
-                CLUSTER_CONSOLE_TFT, CLUSTER_CONSOLE_LCD -> value
-                else -> CLUSTER_CONSOLE_AUTO
-            }
-            prefs.edit().putString(KEY_CLUSTER_CONSOLE_TYPE, normalized).apply()
         }
 
     var isTftCastAutoOpenMapsEnabled: Boolean

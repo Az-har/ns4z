@@ -119,7 +119,7 @@ class BajajBleManager private constructor(private val context: Context) {
         private const val SCAN_THROTTLE_WINDOW_MS = 30000L
         private const val MAX_SCANS_PER_WINDOW = 4
 
-        private val BIKE_NAME_PATTERNS = listOf("pulsar", "rouser", "dominar", "ns400", "ns200", "ns160", "n250", "f250", "otc", "bajaj")
+        private val BIKE_NAME_PATTERNS = listOf("pulsar", "rouser", "ns400", "1854", "otc", "bajaj")
 
         @Volatile
         private var INSTANCE: BajajBleManager? = null
@@ -214,7 +214,6 @@ class BajajBleManager private constructor(private val context: Context) {
     private var isWaitingForBondCompletion = false
     private var bondFailedForSession = false
     private var isBondReceiverRegistered = false
-    @Volatile private var activeProtocolStrategy: BleProtocolSafety.BleProtocolStrategy = BleProtocolSafety.BleProtocolStrategy.OLD_LCD_LEGACY
 
     private val initialTftSyncRunnable = Runnable {
         if (isLinkReady && !isDisconnecting) {
@@ -255,21 +254,12 @@ class BajajBleManager private constructor(private val context: Context) {
     private val mtuFallbackRunnable = Runnable {
         val gatt = bluetoothGatt ?: return@Runnable
         if (!isLinkReady) {
-            val tft = isTftCluster()
             val bondState = try { gatt.device.bondState } catch (_: SecurityException) { BluetoothDevice.BOND_NONE }
-            if (BleProtocolSafety.canActivateLink(tft, negotiatedMtu, bondState, bondFailedForSession)) {
-                if (tft) {
-                    onLinkReady("mtu=$negotiatedMtu")
-                } else {
-                    Log.w(TAG, "MTU callback timed out on legacy cluster (mtu=$negotiatedMtu) — marking link ready via fallback")
-                    if (negotiatedMtu <= BleProtocolSafety.DEFAULT_ATT_MTU) {
-                        Log.w(TAG, "Legacy cluster settled at default ATT MTU ($negotiatedMtu); >20B Default writes will be guarded")
-                    }
-                    onLinkReady("mtu-fallback")
-                }
-            } else if (tft && isWaitingForBondCompletion && bondState == BluetoothDevice.BOND_BONDING) {
+            if (BleProtocolSafety.canActivateLink(negotiatedMtu, bondState, bondFailedForSession)) {
+                onLinkReady("mtu=$negotiatedMtu")
+            } else if (isWaitingForBondCompletion && bondState == BluetoothDevice.BOND_BONDING) {
                 Log.i(TAG, "MTU callback waiting on active TFT bonding")
-            } else if (tft && bondFailedForSession) {
+            } else if (bondFailedForSession) {
                 abortHandshakeAndReconnect("TFT bonding failed before MTU completion", allowReconnect = false)
             } else if (mtuRetryCount < MAX_MTU_RETRIES) {
                 mtuRetryCount++
@@ -292,7 +282,8 @@ class BajajBleManager private constructor(private val context: Context) {
             Log.i(TAG, "Bond wait timeout resolved: device already BOND_BONDED")
             proceedAfterBondSettled(gatt)
         } else {
-            fallbackToLegacyLcdProtocol("TFT bonding timed out (bondState=$bondState)")
+            bondFailedForSession = true
+            abortHandshakeAndReconnect("NS400Z TFT bonding timed out (bondState=$bondState)")
         }
     }
 
@@ -326,9 +317,8 @@ class BajajBleManager private constructor(private val context: Context) {
                             Log.w(TAG, "Bonding ended without pairing (BOND_NONE from $prevState)")
                             bleHandler.removeCallbacks(bondTimeoutRunnable)
                             isWaitingForBondCompletion = false
-                            if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN) {
-                                fallbackToLegacyLcdProtocol("TFT bonding failed (BOND_NONE from $prevState)")
-                            }
+                            bondFailedForSession = true
+                            abortHandshakeAndReconnect("NS400Z TFT bonding failed (BOND_NONE from $prevState)", allowReconnect = false)
                         }
                     }
                 }
@@ -415,7 +405,7 @@ class BajajBleManager private constructor(private val context: Context) {
     val lastClusterAction: kotlinx.coroutines.flow.StateFlow<String?> = _lastClusterAction
 
     private val delayedMediaSyncRunnable = Runnable {
-        if (isLinkReady && isTftCluster()) {
+        if (isLinkReady) {
             dispatchMusicInfoOnBle(force = true)
             dispatchPlaylistInfoOnBle(page = pagePlaylistAck, newPlaylistAckVal = newPlaylistAck)
         }
@@ -448,8 +438,7 @@ class BajajBleManager private constructor(private val context: Context) {
                             etaMinute = step.etaMinute,
                             roundaboutExit = step.roundaboutExit,
                             streetText = step.streetName,
-                            takeMeHomeAck = takeMeHomeAckCount,
-                            isTft = isTftCluster()
+                            takeMeHomeAck = takeMeHomeAckCount
                         )
                         val now = SystemClock.elapsedRealtime()
                         val isSameFrame = lastSentTbtFrame?.contentEquals(frame) == true
@@ -476,9 +465,7 @@ class BajajBleManager private constructor(private val context: Context) {
             ) {
                 dispatchGeneralPacketOnBle()
             }
-            if (isTftCluster()) {
-                dispatchMusicInfoOnBle()
-            }
+            dispatchMusicInfoOnBle()
             scheduleHeartbeat()
         }
     }
@@ -500,7 +487,7 @@ class BajajBleManager private constructor(private val context: Context) {
         override fun run() {
             if (isLinkReady && buttonCharacteristic != null && bluetoothGatt != null) {
                 // Poll 0a10 only when write queue is idle and negotiated ATT MTU avoids Read Blob (0x0c)
-                val mtuAllowsPoll = BleProtocolSafety.canPollControlCharacteristic(isTftCluster(), negotiatedMtu)
+                val mtuAllowsPoll = BleProtocolSafety.canPollControlCharacteristic(negotiatedMtu)
                 if (mtuAllowsPoll && !isWriting && writeQueue.isEmpty() && !ctlReadPending) {
                     ctlReadPending = true
                     bleHandler.removeCallbacks(ctlReadTimeoutRunnable)
@@ -922,17 +909,16 @@ class BajajBleManager private constructor(private val context: Context) {
             bleHandler.postDelayed(discoverServicesRunnable, 250)
         } else if (!isLinkReady) {
             startMtuNegotiation(gatt, resetRetries = true)
-        } else if (isTftCluster()) {
+        } else {
             bleHandler.removeCallbacks(delayedMediaSyncRunnable)
             bleHandler.postDelayed(delayedMediaSyncRunnable, 350)
         }
     }
 
-    private fun switchToModernTftProtocol(gatt: BluetoothGatt, reason: String) {
-        if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN && isWaitingForBondCompletion) return
-        Log.i(TAG, "Upgrading BLE protocol: OLD_LCD_LEGACY -> NEW_TFT_MODERN ($reason)")
-        DebugLogRepository.bleEvent("BLE protocol switch -> NEW_TFT_MODERN ($reason)")
-        activeProtocolStrategy = BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN
+    private fun ensureTftBondingAndStartMtu(gatt: BluetoothGatt, reason: String) {
+        if (isWaitingForBondCompletion) return
+        Log.i(TAG, "Preparing NS400Z TFT link ($reason)")
+        DebugLogRepository.bleEvent("NS400Z TFT handshake ($reason)")
 
         ensureBondReceiverRegistered()
         val device = gatt.device
@@ -941,7 +927,7 @@ class BajajBleManager private constructor(private val context: Context) {
             BluetoothDevice.BOND_NONE -> {
                 try {
                     val bondStarted = device.createBond()
-                    Log.i(TAG, "Initiated Just-Works bonding for TFT cluster: $bondStarted")
+                    Log.i(TAG, "Initiated Just-Works bonding for NS400Z TFT cluster: $bondStarted")
                     if (bondStarted || device.bondState == BluetoothDevice.BOND_BONDING) {
                         isWaitingForBondCompletion = true
                         bleHandler.removeCallbacks(bondTimeoutRunnable)
@@ -963,36 +949,6 @@ class BajajBleManager private constructor(private val context: Context) {
             }
         }
         startMtuNegotiation(gatt, resetRetries = true)
-    }
-
-    private fun fallbackToLegacyLcdProtocol(reason: String) {
-        Log.w(TAG, "Falling back BLE protocol: NEW_TFT_MODERN -> OLD_LCD_LEGACY ($reason)")
-        DebugLogRepository.bleEvent("BLE protocol fallback -> OLD_LCD_LEGACY ($reason)")
-        activeProtocolStrategy = BleProtocolSafety.BleProtocolStrategy.OLD_LCD_LEGACY
-        isWaitingForBondCompletion = false
-        bondFailedForSession = false
-        bleHandler.removeCallbacks(bondTimeoutRunnable)
-        bleHandler.removeCallbacks(initialTftSyncRunnable)
-        bleHandler.removeCallbacks(delayedMediaSyncRunnable)
-
-        // Purge TFT-only operations from write queue to avoid GATT error on LCD
-        val iter = writeQueue.iterator()
-        while (iter.hasNext()) {
-            val op = iter.next()
-            if (op is QueuedGattOp.WriteCharacteristic) {
-                val uuid = op.characteristic.uuid
-                if (uuid == MEDIA_INFO_CHAR_UUID || uuid == PLAYLIST_INFO_CHAR_UUID ||
-                    uuid == FAV_CONTACTS_CHAR_UUID || uuid == RECENT_CALLS_CHAR_UUID) {
-                    iter.remove()
-                }
-            }
-        }
-
-        onLinkReady("fallback-to-lcd-legacy: $reason")
-        if (isLinkReady) {
-            dispatchGeneralPacketOnBle()
-            scheduleHeartbeat()
-        }
     }
 
     private fun startMtuNegotiation(gatt: BluetoothGatt, resetRetries: Boolean) {
@@ -1142,14 +1098,7 @@ class BajajBleManager private constructor(private val context: Context) {
                     isWaitingForBondCompletion = false
                     bondFailedForSession = false
                     ensureBondReceiverRegistered()
-
-                    // Universal dual-protocol connection strategy:
-                    // Condition 1: Check Bike's Name & Model Profile.
-                    // Condition 2: First test the OLD code (legacy LCD connection) without pre-bonding blocks.
-                    // If an error is detected during write (e.g. Auth/Encryption) or 0610 Media Info
-                    // characteristic is present, dynamically upgrade to NEW_TFT_MODERN.
-                    activeProtocolStrategy = BleProtocolSafety.BleProtocolStrategy.OLD_LCD_LEGACY
-                    Log.i(TAG, "Initiating universal handshake for $name (testing OLD_LCD_LEGACY protocol first)")
+                    Log.i(TAG, "GATT connected to $name -> discovering NS400Z TFT services")
 
                     bleHandler.removeCallbacks(discoverServicesRunnable)
                     bleHandler.removeCallbacks(bondTimeoutRunnable)
@@ -1195,28 +1144,7 @@ class BajajBleManager private constructor(private val context: Context) {
                     buttonCharacteristic = service.getCharacteristic(BUTTON_CONTROL_CHAR_UUID)
                     recentCallsCharacteristic = service.getCharacteristic(RECENT_CALLS_CHAR_UUID)
 
-                    // Condition 1 & 2 Check:
-                    // Does the cluster expose 0610 (Media Info), 0510 (Playlist), or 0910/0b10 (Phonebook)?
-                    val appSettings = com.pulsarnav.app.data.AppSettings.getInstance(context)
-                    val clusterCategory = BleProtocolSafety.classifyCluster(
-                        deviceName = connectedDeviceName,
-                        selectedModelId = appSettings.selectedModelId,
-                        hasMediaInfoCharacteristic = mediaInfoCharacteristic != null,
-                        hasPlaylistCharacteristic = playlistInfoCharacteristic != null,
-                        hasFavRecentCharacteristic = favContactsCharacteristic != null || recentCallsCharacteristic != null,
-                        userOverride = appSettings.clusterConsoleType
-                    )
-
-                    if (clusterCategory == BleProtocolSafety.ClusterCategory.TFT_COLOR) {
-                        Log.i(TAG, "Hardware TFT characteristic(s) or setting detected for $connectedDeviceName -> upgrading to NEW_TFT_MODERN")
-                        switchToModernTftProtocol(gatt, "TFT hardware/profile detected")
-                        return@runOnBle
-                    }
-
-                    // Otherwise test the OLD code (legacy LCD handshake):
-                    Log.i(TAG, "Discovered Bajaj GATT Services on $connectedDeviceName. Testing OLD_LCD_LEGACY protocol...")
-                    activeProtocolStrategy = BleProtocolSafety.BleProtocolStrategy.OLD_LCD_LEGACY
-                    startMtuNegotiation(gatt, resetRetries = true)
+                    ensureTftBondingAndStartMtu(gatt, "NS400Z TFT GATT services discovered")
                 } else {
                     abortHandshakeAndReconnect("Bajaj Service UUID $OTC_SERVICE_UUID not found")
                 }
@@ -1234,32 +1162,27 @@ class BajajBleManager private constructor(private val context: Context) {
                     negotiatedMtu = mtu
                 }
 
-                val tft = isTftCluster()
                 val bondState = try { gatt.device.bondState } catch (_: SecurityException) { BluetoothDevice.BOND_NONE }
-                val recommendedTftMtu = if (tft) {
-                    BleProtocolSafety.recommendedTftMtu(
-                        hasMediaInfo = mediaInfoCharacteristic != null,
-                        hasFavRecent = favContactsCharacteristic != null || recentCallsCharacteristic != null,
-                        hasPlaylist = playlistInfoCharacteristic != null
-                    )
-                } else {
-                    BleProtocolSafety.DEFAULT_ATT_MTU
-                }
+                val recommendedTftMtu = BleProtocolSafety.recommendedTftMtu(
+                    hasMediaInfo = mediaInfoCharacteristic != null,
+                    hasFavRecent = favContactsCharacteristic != null || recentCallsCharacteristic != null,
+                    hasPlaylist = playlistInfoCharacteristic != null
+                )
                 when {
-                    tft && (isWaitingForBondCompletion || bondState == BluetoothDevice.BOND_BONDING) -> {
+                    isWaitingForBondCompletion || bondState == BluetoothDevice.BOND_BONDING -> {
                         Log.i(TAG, "MTU=$negotiatedMtu negotiated, waiting for TFT bonding to complete before activating link (bondState=$bondState)")
                         isWaitingForBondCompletion = true
                         bleHandler.removeCallbacks(bondTimeoutRunnable)
                         bleHandler.postDelayed(bondTimeoutRunnable, BOND_WAIT_TIMEOUT_MS)
                     }
-                    tft && bondFailedForSession -> {
+                    bondFailedForSession -> {
                         abortHandshakeAndReconnect("TFT bonding failed for session", allowReconnect = false)
                     }
-                    tft && bondState != BluetoothDevice.BOND_BONDED -> {
+                    bondState != BluetoothDevice.BOND_BONDED -> {
                         Log.w(TAG, "TFT unbonded during MTU settlement (bondState=$bondState); initiating bonding")
-                        switchToModernTftProtocol(gatt, "Unbonded during MTU callback")
+                        ensureTftBondingAndStartMtu(gatt, "Unbonded during MTU callback")
                     }
-                    tft && negotiatedMtu < recommendedTftMtu && mtuRetryCount < MAX_MTU_RETRIES -> {
+                    negotiatedMtu < recommendedTftMtu && mtuRetryCount < MAX_MTU_RETRIES -> {
                         mtuRetryCount++
                         Log.w(
                             TAG,
@@ -1267,8 +1190,8 @@ class BajajBleManager private constructor(private val context: Context) {
                         )
                         bleHandler.postDelayed(mtuRetryRunnable, MTU_RETRY_DELAY_MS)
                     }
-                    BleProtocolSafety.canActivateLink(tft, negotiatedMtu, bondState, bondFailedForSession) -> {
-                        if (tft && negotiatedMtu < recommendedTftMtu) {
+                    BleProtocolSafety.canActivateLink(negotiatedMtu, bondState, bondFailedForSession) -> {
+                        if (negotiatedMtu < recommendedTftMtu) {
                             Log.w(TAG, "Activating TFT link at partial MTU=$negotiatedMtu (target=$recommendedTftMtu); oversized characteristics will stay disabled")
                         }
                         onLinkReady("mtu=$negotiatedMtu status=$status")
@@ -1277,9 +1200,6 @@ class BajajBleManager private constructor(private val context: Context) {
                         mtuRetryCount++
                         Log.w(TAG, "MTU insufficient (mtu=$mtu status=$status, negotiated=$negotiatedMtu); retrying requestMtu ($mtuRetryCount/$MAX_MTU_RETRIES)")
                         bleHandler.postDelayed(mtuRetryRunnable, MTU_RETRY_DELAY_MS)
-                    }
-                    !tft -> {
-                        onLinkReady("mtu=$mtu status=$status")
                     }
                     else -> {
                         abortHandshakeAndReconnect(
@@ -1360,11 +1280,6 @@ class BajajBleManager private constructor(private val context: Context) {
                     Log.w(TAG, "Write error status=$status on ${characteristic.uuid}")
                     DebugLogRepository.error("BLE_GATT", "Write failed (${charShortUuid(characteristic.uuid)}) status=$status")
                     if (BleProtocolSafety.isAuthOrEncryptionError(status)) {
-                        if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.OLD_LCD_LEGACY) {
-                            Log.i(TAG, "OLD protocol write rejected (status=$status). Switching to NEW_TFT_MODERN protocol!")
-                            switchToModernTftProtocol(gatt, "Auth error status=$status during OLD protocol test")
-                            return@runOnBle
-                        }
                         consecutiveAuthWriteErrors++
                         if (consecutiveAuthWriteErrors >= MAX_CONSECUTIVE_AUTH_ERRORS) {
                             handleStaleBondAuthFailure(status)
@@ -1386,11 +1301,6 @@ class BajajBleManager private constructor(private val context: Context) {
                 } else {
                     Log.w(TAG, "Descriptor write error status=$status on ${descriptor.uuid}")
                     if (BleProtocolSafety.isAuthOrEncryptionError(status)) {
-                        if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.OLD_LCD_LEGACY) {
-                            Log.i(TAG, "OLD protocol CCCD write rejected (status=$status). Switching to NEW_TFT_MODERN protocol!")
-                            switchToModernTftProtocol(gatt, "Auth error status=$status on CCCD during OLD protocol test")
-                            return@runOnBle
-                        }
                         consecutiveAuthWriteErrors++
                         if (consecutiveAuthWriteErrors >= MAX_CONSECUTIVE_AUTH_ERRORS) {
                             handleStaleBondAuthFailure(status)
@@ -1411,7 +1321,7 @@ class BajajBleManager private constructor(private val context: Context) {
         } catch (_: SecurityException) {
             BluetoothDevice.BOND_NONE
         }
-        if (!BleProtocolSafety.canActivateLink(isTftCluster(), negotiatedMtu, bondState, bondFailedForSession)) {
+        if (!BleProtocolSafety.canActivateLink(negotiatedMtu, bondState, bondFailedForSession)) {
             Log.w(
                 TAG,
                 "Blocked onLinkReady($reason): TFT link requires MTU >= ${BleProtocolSafety.MIN_TFT_READY_MTU} and BOND_BONDED (mtu=$negotiatedMtu, bondState=$bondState, bondFailed=$bondFailedForSession)"
@@ -1432,8 +1342,8 @@ class BajajBleManager private constructor(private val context: Context) {
         }
         Log.i(TAG, "Pulsar Cluster Link READY ($reason)")
         DebugLogRepository.bleEvent(
-            "Cluster link READY ($connectedDeviceName)",
-            "reason=$reason, tft=${isTftCluster()}, mtu=$negotiatedMtu, bond=$bondState"
+            "NS400Z TFT link READY ($connectedDeviceName)",
+            "reason=$reason, mtu=$negotiatedMtu, bond=$bondState"
         )
 
         // Keep foreground service active to protect BLE link and background streaming
@@ -1441,7 +1351,7 @@ class BajajBleManager private constructor(private val context: Context) {
             com.pulsarnav.app.service.BikeBleForegroundService.start(context)
         } catch (_: Exception) {}
 
-        if (isTftCluster() && com.pulsarnav.app.data.AppSettings.getInstance(context).isAutoWifiMirrorEnabled) {
+        if (com.pulsarnav.app.data.AppSettings.getInstance(context).isAutoWifiMirrorEnabled) {
             val wifiMgr = com.pulsarnav.app.wifi.TftWifiMirrorManager.getInstance(context)
             val currentStatus = wifiMgr.mirrorState.value.status
             if (currentStatus == com.pulsarnav.app.wifi.TftMirrorStatus.IDLE ||
@@ -1476,19 +1386,15 @@ class BajajBleManager private constructor(private val context: Context) {
             }
         }
 
-        if (isTftCluster()) {
-            currentVolume = MediaControlManager.getInstance(context).getMediaVolumeTenths()
-        }
+        currentVolume = MediaControlManager.getInstance(context).getMediaVolumeTenths()
 
         // Send initial general status packet immediately
         dispatchGeneralPacketOnBle()
 
-        // Send initial track metadata, phonebook/call logs & playlist for TFT clusters
-        if (isTftCluster()) {
-            dispatchMusicInfoOnBle(force = true)
-            bleHandler.removeCallbacks(initialTftSyncRunnable)
-            bleHandler.postDelayed(initialTftSyncRunnable, 250L)
-        }
+        // Send initial track metadata, phonebook/call logs & playlist for NS400Z TFT cluster
+        dispatchMusicInfoOnBle(force = true)
+        bleHandler.removeCallbacks(initialTftSyncRunnable)
+        bleHandler.postDelayed(initialTftSyncRunnable, 250L)
 
         // Start 5-second general status heartbeat
         scheduleHeartbeat()
@@ -1534,7 +1440,6 @@ class BajajBleManager private constructor(private val context: Context) {
             return
         }
 
-        val tftMode = isTftCluster()
         var needsGeneralRefresh = false
         var needsMediaRefresh = false
         var needsTbtRefresh = false
@@ -1544,39 +1449,27 @@ class BajajBleManager private constructor(private val context: Context) {
         if (frame.callAccept != callAcceptCount) {
             callAcceptCount = frame.callAccept
             needsGeneralRefresh = true
+            callAcceptAckCount = (callAcceptAckCount + 1) and 0xFF
             if (currentCallState == CallState.INCOMING_CALL) {
                 Log.i(TAG, "Handlebar button: CALL ACCEPT pressed (${frame.callAccept})")
-                // acceptIncomingCall() calls acknowledgeCallAction(accept = true) to bump callAcceptAckCount once
+                // acceptIncomingCall() calls acknowledgeCallAction(accept = true) without double-bumping callAcceptAckCount
                 CallManager.getInstance(context).acceptIncomingCall()
-            } else if (!tftMode) {
-                callAcceptAckCount = (callAcceptAckCount + 1) and 0xFF
-                Log.i(TAG, "Handlebar button: MEDIA PLAY/PAUSE pressed")
-                mediaManager.handleHandlebarButton(isLongPress = false)
-            } else {
-                callAcceptAckCount = (callAcceptAckCount + 1) and 0xFF
             }
         }
         if (frame.callReject != callRejectCount) {
             callRejectCount = frame.callReject
             needsGeneralRefresh = true
+            callRejectAckCount = (callRejectAckCount + 1) and 0xFF
             if (currentCallState == CallState.INCOMING_CALL ||
                 currentCallState == CallState.ACTIVE_CALL ||
                 currentCallState == CallState.OUTGOING_CALL
             ) {
                 Log.i(TAG, "Handlebar button: CALL REJECT pressed (${frame.callReject})")
-                // rejectIncomingCall() calls acknowledgeCallAction(reject = true) to bump callRejectAckCount once
                 CallManager.getInstance(context).rejectIncomingCall()
-            } else if (!tftMode) {
-                callRejectAckCount = (callRejectAckCount + 1) and 0xFF
-                Log.i(TAG, "Handlebar button: MEDIA NEXT TRACK pressed")
-                mediaManager.handleHandlebarButton(isLongPress = true)
-            } else {
-                callRejectAckCount = (callRejectAckCount + 1) and 0xFF
             }
         }
 
-        if (tftMode) {
-            if (frame.resumeSong != resumeSongCount) {
+        if (frame.resumeSong != resumeSongCount) {
                 resumeSongCount = frame.resumeSong
                 resumeSongAckCount = (resumeSongAckCount + 1) and 0xFF
                 Log.i(TAG, "TFT switchgear: RESUME SONG (${frame.resumeSong}) -> ack=$resumeSongAckCount")
@@ -1753,7 +1646,6 @@ class BajajBleManager private constructor(private val context: Context) {
                 needsGeneralRefresh = true
                 needsMediaRefresh = true
             }
-        }
 
         if (needsGeneralRefresh) {
             dispatchGeneralPacketOnBle()
@@ -1910,6 +1802,8 @@ class BajajBleManager private constructor(private val context: Context) {
         }
     }
 
+    fun getConnectedClusterName(): String = connectedDeviceName
+
     fun updateCallState(
         callState: CallState,
         callerName: String?,
@@ -1948,73 +1842,32 @@ class BajajBleManager private constructor(private val context: Context) {
     private fun sanitizeBleName(raw: String?): String =
         BleProtocolSafety.normalizeBleName(raw)
 
-    private fun isTftCluster(deviceName: String = connectedDeviceName): Boolean {
-        if (activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN) return true
-        return BleProtocolSafety.isTftCluster(
-            deviceName = deviceName,
-            selectedModelId = appSettings.selectedModelId,
-            hasMediaInfoCharacteristic = mediaInfoCharacteristic != null,
-            hasPlaylistCharacteristic = playlistInfoCharacteristic != null,
-            hasFavRecentCharacteristic = favContactsCharacteristic != null || recentCallsCharacteristic != null,
-            userOverride = appSettings.clusterConsoleType
-        )
-    }
-
-    fun isConnectedToTftCluster(): Boolean = isTftCluster()
-
-    fun getConnectedClusterName(): String = connectedDeviceName
-
     private fun dispatchGeneralPacketOnBle(allowInspectorPreviewWhenDisconnected: Boolean = false) {
         if (!isLinkReady && !allowInspectorPreviewWhenDisconnected) {
             return
         }
         val target = generalCharacteristic ?: return
 
-        val isTrueTftHardware = mediaInfoCharacteristic != null || playlistInfoCharacteristic != null ||
-            favContactsCharacteristic != null || recentCallsCharacteristic != null
-        val useV2 = activeProtocolStrategy == BleProtocolSafety.BleProtocolStrategy.NEW_TFT_MODERN &&
-            (isTrueTftHardware || BleProtocolSafety.isTftCluster(
-                deviceName = connectedDeviceName,
-                selectedModelId = appSettings.selectedModelId,
-                hasMediaInfoCharacteristic = mediaInfoCharacteristic != null,
-                hasPlaylistCharacteristic = playlistInfoCharacteristic != null,
-                hasFavRecentCharacteristic = favContactsCharacteristic != null || recentCallsCharacteristic != null,
-                userOverride = appSettings.clusterConsoleType
-            ))
-
-        val pkt = if (!useV2) {
-            OtcPacketBuilder.buildGeneralPacketLegacy(
-                batteryPercent = currentBattery,
-                volumeLevel = currentVolume,
-                callState = currentCallState,
-                callerName = currentCallerName,
-                callRejectAck = callRejectAckCount,
-                callRejectSmsAck = callRejectSmsAckCount,
-                missedCallCount = currentMissedCount,
-                missedCallGetAck = missedCallGetAckCount
-            )
-        } else {
-            OtcPacketBuilder.buildGeneralPacketV2(
-                batteryPercent = currentBattery,
-                volumeLevel = currentVolume,
-                signalBars = currentSignal,
-                callState = currentCallState,
-                callerName = currentCallerName,
-                callAcceptAck = callAcceptAckCount,
-                callRejectAck = callRejectAckCount,
-                callRejectSmsAck = callRejectSmsAckCount,
-                missedCallCount = currentMissedCount,
-                missedCallGetAck = missedCallGetAckCount,
-                resumeSongAck = resumeSongAckCount,
-                pauseSongAck = pauseSongAckCount,
-                skipToNextAck = skipToNextAckCount,
-                skipToPrevAck = skipToPrevAckCount,
-                stopSongAck = stopSongAckCount,
-                launchMediaPlayerAck = launchMediaPlayerAckCount,
-                alertsGetAck = alertGetAckCount,
-                selectPlaylistSongAck = selectPlaylistSongAckCount
-            )
-        }
+        val pkt = OtcPacketBuilder.buildGeneralPacketV2(
+            batteryPercent = currentBattery,
+            volumeLevel = currentVolume,
+            signalBars = currentSignal,
+            callState = currentCallState,
+            callerName = currentCallerName,
+            callAcceptAck = callAcceptAckCount,
+            callRejectAck = callRejectAckCount,
+            callRejectSmsAck = callRejectSmsAckCount,
+            missedCallCount = currentMissedCount,
+            missedCallGetAck = missedCallGetAckCount,
+            resumeSongAck = resumeSongAckCount,
+            pauseSongAck = pauseSongAckCount,
+            skipToNextAck = skipToNextAckCount,
+            skipToPrevAck = skipToPrevAckCount,
+            stopSongAck = stopSongAckCount,
+            launchMediaPlayerAck = launchMediaPlayerAckCount,
+            alertsGetAck = alertGetAckCount,
+            selectPlaylistSongAck = selectPlaylistSongAckCount
+        )
 
         if (isLinkReady || allowInspectorPreviewWhenDisconnected) {
             _lastSentPacket.value = pkt
@@ -2080,7 +1933,7 @@ class BajajBleManager private constructor(private val context: Context) {
      */
     fun syncPhonebookAndCalls() {
         val gatt = bluetoothGatt
-        if (!isLinkReady || gatt == null || !isTftCluster()) return
+        if (!isLinkReady || gatt == null) return
         if (!BleProtocolSafety.supportsFavRecentWrites(negotiatedMtu)) {
             Log.d(
                 TAG,
@@ -2099,7 +1952,7 @@ class BajajBleManager private constructor(private val context: Context) {
             val recents = phonebook.queryRecentCalls()
             val latestMissed = phonebook.getLatestMissedCall()
             runOnBle {
-                if (!isLinkReady || !isTftCluster()) return@runOnBle
+                if (!isLinkReady) return@runOnBle
                 if (!BleProtocolSafety.supportsFavRecentWrites(negotiatedMtu)) return@runOnBle
 
                 favContactsCharacteristic?.let { target ->
@@ -2127,7 +1980,7 @@ class BajajBleManager private constructor(private val context: Context) {
         page: Int = pagePlaylistAck,
         newPlaylistAckVal: Int = newPlaylistAck
     ) = runOnBle {
-        if (!isLinkReady || !isTftCluster()) return@runOnBle
+        if (!isLinkReady) return@runOnBle
         if (!BleProtocolSafety.supportsPlaylistWrites(negotiatedMtu)) {
             Log.d(
                 TAG,
@@ -2165,12 +2018,11 @@ class BajajBleManager private constructor(private val context: Context) {
             return
         }
 
-        val tft = isTftCluster()
-        // TFT clusters (NS400Z / PULSAR1854) use WRITE_TYPE_DEFAULT for media/phonebook/general telemetry,
+        // NS400Z TFT uses WRITE_TYPE_DEFAULT for media/phonebook/general telemetry,
         // while 0110 TBT Navigation always streams via WRITE_TYPE_NO_RESPONSE for rapid low-latency updates.
         val useWriteDefault = when (char.uuid) {
             MEDIA_INFO_CHAR_UUID, PLAYLIST_INFO_CHAR_UUID, FAV_CONTACTS_CHAR_UUID, RECENT_CALLS_CHAR_UUID -> true
-            GENERAL_CHAR_UUID -> tft && (char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
+            GENERAL_CHAR_UUID -> (char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
             TBT_NAV_CHAR_UUID -> false
             else -> (char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) == 0 &&
                 (char.properties and BluetoothGattCharacteristic.PROPERTY_WRITE) != 0
@@ -2185,8 +2037,7 @@ class BajajBleManager private constructor(private val context: Context) {
             BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
         }
 
-        val isDefaultWriteType = writeType == BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-        if (!BleProtocolSafety.fitsSingleAttWrite(tft, isDefaultWriteType, packet.size, negotiatedMtu)) {
+        if (!BleProtocolSafety.fitsSingleAttWrite(packet.size, negotiatedMtu)) {
             Log.w(
                 TAG,
                 "Blocked ATT Long Write to ${char.uuid}: packet ${packet.size}B > max single-PDU payload ${BleProtocolSafety.maxSingleWritePayload(negotiatedMtu)}B (mtu=$negotiatedMtu)"
@@ -2352,7 +2203,7 @@ class BajajBleManager private constructor(private val context: Context) {
             BluetoothDevice.BOND_NONE -> "NONE"
             else -> "N/A"
         }
-        return "BLE ready=$isLinkReady • tft=${isTftCluster()} • mtu=$negotiatedMtu • bond=$bondLabel • call=$currentCallState"
+        return "BLE ready=$isLinkReady • NS400Z_TFT • mtu=$negotiatedMtu • bond=$bondLabel • call=$currentCallState"
     }
 
     private fun handleStaleBondAuthFailure(status: Int) {

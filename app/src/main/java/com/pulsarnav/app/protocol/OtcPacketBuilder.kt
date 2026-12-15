@@ -67,7 +67,7 @@ data class OtcControlFrame(
 
 /**
  * Encodes turn-by-turn navigation, general telemetry heartbeat, caller ID, and WhatsApp notifications
- * into byte-for-byte verified BLE packet frames for the Bajaj Pulsar NS200 / NS400Z / Dominar digital clusters.
+ * into byte-for-byte verified BLE packet frames for the Bajaj Pulsar NS400Z 5-inch TFT cluster.
  *
  * Reverse-engineered from official Bajaj Ride Connect (com.bajajconnect.rideapp v1.11.57 - v1.11.80)
  * and verified by manov-ik/ride-relay.
@@ -76,7 +76,6 @@ object OtcPacketBuilder {
 
     const val TBT_PACKET_SIZE = 48
     const val GENERAL_PACKET_SIZE = 89
-    const val GENERAL_LEGACY_SIZE = 55
     const val ALERT_PACKET_SIZE = 44
     const val MISSED_CALL_PACKET_SIZE = 63
     const val MUSIC_INFO_PACKET_SIZE = 111
@@ -110,7 +109,8 @@ object OtcPacketBuilder {
      *  0     1    flags: bit0 = frame type (1 = active nav update, 0 = nav stop)
      *                    bits4-7 = distance unit for STEP distance (1 = metres, 0 = km)
      *                    bit7 = 1 if ETA is PM, 0 if AM
-     *  1     1    maneuver icon id (66..90 base; +32 = 98..122 blinking when < 100m)
+     * @param maneuverIcon raw opcode 66..90 for NS400Z TFT sprite sheet
+     *  1     1    maneuver icon id (66..90 direct opcode on NS400Z TFT)
      *  2-5   4    STEP distance in little-endian decimal integer + hundredths (fLow, fHigh, iLow, iHigh)
      *  6     1    ETA minute (0-59)
      *  7     1    ETA hour (1-12) | (roundabout exit number << 4)
@@ -132,8 +132,7 @@ object OtcPacketBuilder {
         etaMinute: Int = 0,
         roundaboutExit: Int = 0,
         streetText: String? = null,
-        takeMeHomeAck: Int = 0,
-        isTft: Boolean = false
+        takeMeHomeAck: Int = 0
     ): ByteArray {
         val step = formatDistance(stepMeters.coerceAtLeast(0).toDouble())
         val total = formatDistance(totalMeters.coerceAtLeast(0).toDouble())
@@ -154,17 +153,8 @@ object OtcPacketBuilder {
         b0 = b0 or ((if (isAm) 0 else 1) shl 7)
         b[0] = b0.toByte()
 
-        // Byte 1: Maneuver Icon ID
-        // On monochrome LCD clusters, adding 32 activates hardware segment blinking for turns < 100m.
-        // On color TFT clusters (NS400Z), icon sheets index opcodes 66..90 directly without blinking variants,
-        // so adding 32 corrupts the sprite lookup index.
-        var icon = maneuverIcon
-        if (!isTft && type != 0 && stepMeters in 0..99 && icon > 0 &&
-            icon != Maneuver.DESTINATION_REACHED.opcode.toInt() && icon < 98
-        ) {
-            icon += 32
-        }
-        b[1] = (icon and 0xFF).toByte()
+        // Byte 1: Maneuver Icon ID (NS400Z color TFT indexes opcodes 66..90 directly)
+        b[1] = (maneuverIcon and 0xFF).toByte()
 
         // Bytes 2-5: Step distance (decimal integer + hundredths stored as LE shorts)
         b[2] = step[4]
@@ -376,73 +366,6 @@ object OtcPacketBuilder {
             sum = (sum + (b[i].toInt() and 0xFF)) and 0xFF
         }
         b[88] = sum.toByte()
-
-        return b
-    }
-
-    /**
-     * Builds 55-byte Legacy General Status Packet.
-     */
-    fun buildGeneralPacketLegacy(
-        batteryPercent: Int,
-        volumeLevel: Int = 8,
-        callState: CallState = CallState.NO_CALL,
-        callerName: String? = null,
-        callRejectAck: Int = 0,
-        callRejectSmsAck: Int = 0,
-        missedCallCount: Int = 0,
-        missedCallGetAck: Int = 0
-    ): ByteArray {
-        val counter = nextHeartbeatByte()
-        val b = ByteArray(GENERAL_LEGACY_SIZE)
-
-        b[0] = ((volumeLevel.coerceIn(0, 15) and 0x0F) or 0xC0).toByte()
-
-        val batBars = when {
-            batteryPercent >= 80 -> 4
-            batteryPercent >= 60 -> 3
-            batteryPercent >= 40 -> 2
-            batteryPercent >= 20 -> 1
-            else -> 0
-        }
-        b[1] = (((batBars and 0x07) shl 3) or (callState.value and 0x0F)).toByte()
-
-        b[2] = 4 // signal default
-
-        b[3] = if (callState == CallState.ACTIVE_CALL) 1 else 0
-        b[4] = if (callState == CallState.ACTIVE_CALL) 0 else 1
-
-        b[5] = (callRejectAck and 0xFF).toByte()
-        b[6] = (callRejectSmsAck and 0xFF).toByte()
-        b[13] = (missedCallCount.coerceIn(0, 255)).toByte()
-        b[14] = (missedCallGetAck and 0xFF).toByte()
-        b[17] = 0
-
-        val hasCaller = (callState == CallState.INCOMING_CALL ||
-            callState == CallState.ACTIVE_CALL ||
-            callState == CallState.OUTGOING_CALL)
-        if (hasCaller && !callerName.isNullOrBlank()) {
-            b[18] = 1
-            var clean = sanitizeAscii(callerName, 30)
-            if (clean.isNotEmpty() && clean.length <= 6) {
-                clean = "$clean   "
-            }
-            val bytes = clean.toByteArray(StandardCharsets.UTF_8)
-            val len = bytes.size.coerceAtMost(30)
-            System.arraycopy(bytes, 0, b, 21, len)
-            b[20] = len.toByte()
-        } else {
-            b[18] = 0
-        }
-
-        b[53] = counter
-
-        // [54] 8-bit checksum: sum(0..53) & 0xFF
-        var sum = 0
-        for (i in 0 until 54) {
-            sum = (sum + (b[i].toInt() and 0xFF)) and 0xFF
-        }
-        b[54] = sum.toByte()
 
         return b
     }

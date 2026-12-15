@@ -2,7 +2,7 @@ package com.pulsarnav.app.model
 
 /**
  * Verified Maneuver Opcodes for the Bajaj / OTC Engineering digital cluster.
- * These correspond to the built-in icons on the Bajaj Pulsar NS200 / Dominar instrument consoles.
+ * Verified Maneuver Opcodes for the Bajaj Pulsar NS400Z 5-inch TFT cluster.
  */
 enum class Maneuver(val opcode: Byte, val description: String) {
     TURN_LEFT(73, "Turn Left"),
