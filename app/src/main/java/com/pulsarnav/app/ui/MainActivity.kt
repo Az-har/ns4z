@@ -3438,7 +3438,7 @@ class MainActivity : AppCompatActivity() {
             card.strokeColor = if (isSelected) theme.accentColor else theme.cardBorderColor
             card.strokeWidth = if (isSelected) dpToPx(2) else dpToPx(1)
         }
-        binding.tabSettings.tvThemeAmoledTitle.text = if (theme.isLight) "Pearl Minimal" else "AMOLED Black"
+        binding.tabSettings.tvThemeAmoledTitle.text = if (theme.isLight) "Pearl Minimal" else "Pure OLED Black"
         binding.tabSettings.viewThemeAmoledDot.backgroundTintList = null
         binding.tabSettings.viewThemeAmoledDot.background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
@@ -3563,7 +3563,9 @@ class MainActivity : AppCompatActivity() {
         // Emergency Assistance Card
         binding.tabCockpit.tvEmergencyBadge.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
         binding.tabCockpit.tvEmergencyBadge.setTextColor(theme.accentColor)
-        binding.tabCockpit.btnEmergencyHospitals.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabCockpit.btnEmergencyHospitals.backgroundTintList = ColorStateList.valueOf(theme.surfaceColor)
+        binding.tabCockpit.btnEmergencyHospitals.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+        binding.tabCockpit.btnEmergencyHospitals.setTextColor(theme.textPrimaryColor)
         binding.tabCockpit.btnEmergencyAmbulance.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
         binding.tabCockpit.btnEmergencyAmbulance.strokeColor = ColorStateList.valueOf(theme.borderColor)
         binding.tabCockpit.btnEmergencyAmbulance.setTextColor(theme.accentColor)
@@ -3649,7 +3651,7 @@ class MainActivity : AppCompatActivity() {
         val fuelPriceBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpToPx(12).toFloat()
-            setColor(if (theme.isLight) Color.parseColor("#F1F3F7") else Color.parseColor("#1C1B20"))
+            setColor(if (theme.isLight) Color.parseColor("#F1F3F7") else theme.surfaceColor)
             setStroke(dpToPx(1), theme.cardBorderColor)
         }
         binding.tabFuel.rowFuelPriceSetting.background = fuelPriceBg
@@ -3710,7 +3712,7 @@ class MainActivity : AppCompatActivity() {
             applyRoundedSurfaceBox(pill, theme.cardColor, theme.cardBorderColor, 100f)
         }
         binding.tabCockpit.cardConnection.findViewWithTag<View>("connection_icon_badge")?.let { badge ->
-            applyRoundedSurfaceBox(badge, theme.subtleColor, theme.borderColor, 12f)
+            applyRoundedSurfaceBox(badge, theme.subtleColor, theme.borderColor, 100f)
         }
         binding.tabCockpit.cardConnection.findViewWithTag<ImageView>("connection_icon_img")?.imageTintList =
             ColorStateList.valueOf(theme.accentColor)
@@ -3818,7 +3820,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun createThemedInputDrawable(): Drawable {
-        val fillColor = if (currentTheme.isLight) Color.parseColor("#FFFFFF") else Color.parseColor("#1C1B20")
+        val fillColor = if (currentTheme.isLight) Color.parseColor("#FFFFFF") else currentTheme.surfaceColor
         val normalBg = GradientDrawable().apply {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = dpToPx(12).toFloat()
@@ -5501,7 +5503,7 @@ class MainActivity : AppCompatActivity() {
         fun styleSecondary(btn: MaterialButton, subtleHighlight: Boolean) {
             btn.backgroundTintList = ColorStateList.valueOf(if (subtleHighlight) theme.subtleColor else theme.cardColor)
             btn.strokeWidth = dpToPx(1)
-            btn.strokeColor = ColorStateList.valueOf(if (subtleHighlight) theme.primaryColor else theme.borderColor)
+            btn.strokeColor = ColorStateList.valueOf(if (subtleHighlight) theme.primaryColor else theme.cardBorderColor)
             val fg = if (subtleHighlight) theme.accentColor else theme.textPrimaryColor
             btn.setTextColor(fg)
             btn.iconTint = ColorStateList.valueOf(if (subtleHighlight) theme.accentColor else theme.textSecondaryColor)
@@ -8114,7 +8116,7 @@ class MainActivity : AppCompatActivity() {
             binding.tabSupport.tvIssuesCountBadge.setTextColor(currentTheme.accentColor)
         } else {
             binding.tabSupport.tvIssuesCountBadge.text = "0 Pending"
-            binding.tabSupport.tvIssuesCountBadge.backgroundTintList = ColorStateList.valueOf(if (currentTheme.isLight) Color.parseColor("#EAECEF") else Color.parseColor("#2A2832"))
+            binding.tabSupport.tvIssuesCountBadge.backgroundTintList = ColorStateList.valueOf(if (currentTheme.isLight) Color.parseColor("#EAECEF") else Color.parseColor("#0B1E16"))
             binding.tabSupport.tvIssuesCountBadge.setTextColor(ContextCompat.getColor(this, R.color.status_connected))
         }
     }

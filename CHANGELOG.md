@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.35] - 2026-12-15
+
+### Improved
+- **True `#000000` OLED Black Default & Cockpit Accent Calibration (`CockpitThemePalette.kt`, `values-night/colors.xml`, `MainActivity.kt`)**:
+  - Made True `#000000` OLED Black the default Dark Mode canvas and surface across every dark theme (`Wine Red`, `Pure OLED Black`, `Stealth Silver`, `Neon Amber`, `Hyper Mint`, `Liquid Blue`, and `Custom RGB`), paired with ultra-deep `#08090D` OLED cards (`#000000` inside `Pure OLED Black`) and crisp `#232632` hairline borders.
+  - Tuned every dark accent hex (`#FF4D6D` Wine Red, `#FBBF24` Amber, `#34D399` Mint, `#38BDF8` Blue, `#CBD5E1` Stealth Silver) for high-contrast WCAG AA legibility on `#000000` OLED pixels, anchored `Custom RGB` subtle/border mixing on `(0, 0, 0)`, and replaced remaining `#1C1B20`/`#2A2832` hardcoded grays in `MainActivity.kt`.
+  - Added OLED black & WCAG AA contrast assertions to `CockpitThemePaletteTest`.
+
+---
+
 ## [1.3.34] - 2026-12-15
 
 ### Fixed
