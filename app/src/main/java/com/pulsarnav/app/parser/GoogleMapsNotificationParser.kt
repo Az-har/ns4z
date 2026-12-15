@@ -24,7 +24,12 @@ object GoogleMapsNotificationParser {
     private val ETA_MIN_REGEX = Pattern.compile("(\\d+)\\s*min", Pattern.CASE_INSENSITIVE)
     private val ETA_HR_REGEX = Pattern.compile("(\\d+)\\s*(?:hr|hour)", Pattern.CASE_INSENSITIVE)
     private val STREET_META_ONLY_REGEX = Regex("(?i)^(?:\\d+(?:[.,]\\d+)?\\s*(?:km|mi|ft|yd|m|min|hr|hours?)|\\d{1,2}:\\d{2}\\s*(?:[ap]m)?|[\\s·•|,()\\-])+$")
-    private val ROUNDABOUT_LEFT_REGEX = Regex("(?i)\\b(?:turn\\s+left|keep\\s+left|bear\\s+left|exit\\s+left|left)\\b")
+    private val ROUNDABOUT_LEFT_REGEX = Regex("(?i)\\b(?:turn\\s+left|keep\\s+left|bear\\s+left|exit\\s+left|go\\s+left|sharp\\s+left|slight\\s+left)\\b")
+    private val ROUNDABOUT_RIGHT_REGEX = Regex("(?i)\\b(?:turn\\s+right|keep\\s+right|bear\\s+right|exit\\s+right|go\\s+right|sharp\\s+right|slight\\s+right)\\b")
+    private val SHARP_LEFT_REGEX = Regex("(?i)\\b(?:sharp(?:ly)?\\s+(?:turn\\s+|keep\\s+)?left|turn\\s+(?:sharply\\s+)?left\\s+sharply|sharp-left)\\b")
+    private val SHARP_RIGHT_REGEX = Regex("(?i)\\b(?:sharp(?:ly)?\\s+(?:turn\\s+|keep\\s+)?right|turn\\s+(?:sharply\\s+)?right\\s+sharply|sharp-right)\\b")
+    private val ROUNDABOUT_LEFT_WORD_REGEX = Regex("(?i)\\bleft\\b")
+    private val ROUNDABOUT_RIGHT_WORD_REGEX = Regex("(?i)\\bright\\b")
     private val COMMA_THOUSANDS_REGEX = Regex("\\d{1,3}(,\\d{3})+(?:\\.\\d+)?")
     private val TURN_PREFIX_REGEX = Regex("(?i)^(?:head (?:north|south|east|west|toward)|turn (?:left|right|sharp left|sharp right|slight left|slight right)|take a (?:left|right)|keep (?:left|right)|continue (?:onto|on|straight)?)\\s+(?:on|onto|toward|at)?\\s*")
     private val STREET_CLEAN_REGEX = Regex("[^0-9a-zA-Z. ]")
@@ -101,7 +106,7 @@ object GoogleMapsNotificationParser {
                     }
                 } else if ((match.maneuver == Maneuver.ROUNDABOUT_LEFT || match.maneuver == Maneuver.ROUNDABOUT_RIGHT) &&
                     !ROUNDABOUT_LEFT_REGEX.containsMatchIn(instructionContent) &&
-                    !instructionContent.contains("right")
+                    !ROUNDABOUT_RIGHT_REGEX.containsMatchIn(instructionContent)
                 ) {
                     classifiedManeuver = match.maneuver
                 }
@@ -221,7 +226,12 @@ object GoogleMapsNotificationParser {
         val isRoundabout = s.contains("roundabout") || s.contains("rotary") || s.contains("at the roundabout")
         if (isRoundabout) {
             val exit = parseRoundaboutExit(s)
-            val m = if (ROUNDABOUT_LEFT_REGEX.containsMatchIn(s)) Maneuver.ROUNDABOUT_LEFT else Maneuver.ROUNDABOUT_RIGHT
+            val preDestClause = s.substringBefore(" onto ").substringBefore(" toward ")
+            val m = when {
+                ROUNDABOUT_LEFT_REGEX.containsMatchIn(s) || ROUNDABOUT_LEFT_WORD_REGEX.containsMatchIn(preDestClause) -> Maneuver.ROUNDABOUT_LEFT
+                ROUNDABOUT_RIGHT_REGEX.containsMatchIn(s) || ROUNDABOUT_RIGHT_WORD_REGEX.containsMatchIn(preDestClause) -> Maneuver.ROUNDABOUT_RIGHT
+                else -> Maneuver.ROUNDABOUT_RIGHT
+            }
             return ManeuverResult(m, exit)
         }
 
@@ -247,8 +257,8 @@ object GoogleMapsNotificationParser {
             s.contains("u-turn") || s.contains("uturn") -> {
                 if (s.contains("right")) Maneuver.U_TURN_RIGHT else Maneuver.U_TURN_LEFT
             }
-            s.contains("sharp left") -> Maneuver.TURN_SHARP_LEFT
-            s.contains("sharp right") -> Maneuver.TURN_SHARP_RIGHT
+            SHARP_LEFT_REGEX.containsMatchIn(s) -> Maneuver.TURN_SHARP_LEFT
+            SHARP_RIGHT_REGEX.containsMatchIn(s) -> Maneuver.TURN_SHARP_RIGHT
             s.contains("slight left") || s.contains("bear left") -> Maneuver.TURN_SLIGHT_LEFT
             s.contains("slight right") || s.contains("bear right") -> Maneuver.TURN_SLIGHT_RIGHT
             s.contains("keep left") -> Maneuver.KEEP_LEFT

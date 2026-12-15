@@ -133,8 +133,67 @@ class TftNavigationMapEngineTest {
         assertEquals(Maneuver.U_TURN_RIGHT, TftMapMathAndParser.mapOsrmManeuver("turn", "uturn"))
         assertEquals(Maneuver.FORK_LEFT, TftMapMathAndParser.mapOsrmManeuver("fork", "slight left"))
         assertEquals(Maneuver.RAMP_RIGHT, TftMapMathAndParser.mapOsrmManeuver("off ramp", "right"))
+        assertEquals(Maneuver.TURN_SHARP_LEFT, TftMapMathAndParser.mapOsrmManeuver("off ramp", "sharp left"))
+        assertEquals(Maneuver.TURN_SHARP_LEFT, TftMapMathAndParser.mapOsrmManeuver("turn", "sharp left"))
         assertEquals(Maneuver.ROUNDABOUT_RIGHT, TftMapMathAndParser.mapOsrmManeuver("roundabout", "right"))
+        assertEquals(Maneuver.ROUNDABOUT_LEFT, TftMapMathAndParser.mapOsrmManeuver("roundabout turn", "left"))
         assertEquals(Maneuver.MERGE, TftMapMathAndParser.mapOsrmManeuver("merge", "slight left"))
+    }
+
+    @Test
+    fun parseOsrmRouteResponse_preservesRoundaboutExitAcrossExitRoundaboutStep() {
+        val origin = GeoPoint(12.9716, 77.5946)
+        val circleIn = GeoPoint(12.9730, 77.5946)
+        val circleOut = GeoPoint(12.9732, 77.5950)
+        val dest = GeoPoint(12.9732, 77.5990)
+        val encoded = encodePolyline6(listOf(origin, circleIn, circleOut, dest))
+
+        val osrmJson = """
+            {
+              "code": "Ok",
+              "routes": [{
+                "geometry": "$encoded",
+                "distance": 700.0,
+                "duration": 60.0,
+                "legs": [{
+                  "steps": [
+                    {
+                      "distance": 150.0,
+                      "duration": 15.0,
+                      "name": "Entry Rd",
+                      "maneuver": { "type": "depart", "modifier": "straight", "location": [${origin.lng}, ${origin.lat}] }
+                    },
+                    {
+                      "distance": 40.0,
+                      "duration": 5.0,
+                      "name": "Trinity Circle",
+                      "maneuver": { "type": "roundabout", "modifier": "right", "exit": 3, "location": [${circleIn.lng}, ${circleIn.lat}] }
+                    },
+                    {
+                      "distance": 510.0,
+                      "duration": 40.0,
+                      "name": "MG Road",
+                      "maneuver": { "type": "exit roundabout", "modifier": "left", "location": [${circleOut.lng}, ${circleOut.lat}] }
+                    },
+                    {
+                      "distance": 0.0,
+                      "duration": 0.0,
+                      "name": "",
+                      "maneuver": { "type": "arrive", "location": [${dest.lng}, ${dest.lat}] }
+                    }
+                  ]
+                }]
+              }]
+            }
+        """.trimIndent()
+
+        val route = TftMapMathAndParser.parseOsrmRouteResponse(osrmJson, "MG Road", origin, dest)
+        assertNotNull(route)
+        route!!
+        assertEquals(Maneuver.ROUNDABOUT_RIGHT, route.steps[1].maneuver)
+        assertEquals(3, route.steps[1].roundaboutExit)
+        assertEquals(Maneuver.ROUNDABOUT_RIGHT, route.steps[2].maneuver)
+        assertEquals(3, route.steps[2].roundaboutExit)
     }
 
     @Test

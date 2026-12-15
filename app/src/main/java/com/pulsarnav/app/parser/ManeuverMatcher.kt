@@ -339,7 +339,7 @@ object ManeuverMatcher {
         return out
     }
 
-    private fun maneuverFor(name: String): Maneuver {
+    internal fun maneuverFor(name: String): Maneuver {
         val n = if (name.startsWith("maneuver_")) name.substring(9) else name
         val right = n.contains("right")
         val left = n.contains("left")
@@ -347,7 +347,12 @@ object ManeuverMatcher {
         return when {
             n.contains("destination") -> Maneuver.DESTINATION_REACHED
             n.contains("u_turn") -> if (right) Maneuver.U_TURN_RIGHT else Maneuver.U_TURN_LEFT
-            n.contains("roundabout") -> if (n.contains("ccw")) Maneuver.ROUNDABOUT_LEFT else Maneuver.ROUNDABOUT_RIGHT
+            n.contains("roundabout") -> when {
+                left && !right -> Maneuver.ROUNDABOUT_LEFT
+                right && !left -> Maneuver.ROUNDABOUT_RIGHT
+                n.contains("ccw") -> Maneuver.ROUNDABOUT_LEFT
+                else -> Maneuver.ROUNDABOUT_RIGHT
+            }
             n.contains("sharp") -> if (right) Maneuver.TURN_SHARP_RIGHT else Maneuver.TURN_SHARP_LEFT
             n.contains("slight") -> if (right) Maneuver.TURN_SLIGHT_RIGHT else Maneuver.TURN_SLIGHT_LEFT
             n.contains("fork") -> if (right) Maneuver.FORK_RIGHT else Maneuver.FORK_LEFT

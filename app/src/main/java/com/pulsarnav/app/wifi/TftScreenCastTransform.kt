@@ -411,20 +411,20 @@ internal object TftManeuverVectorDrawer {
                 path.lineTo(cx + s * 0.45f, cy + s * 0.25f)
             }
             Maneuver.TURN_SHARP_LEFT -> {
-                path.moveTo(cx + s * 0.35f, cy + s)
-                path.lineTo(cx + s * 0.35f, cy - s * 0.3f)
-                path.lineTo(cx - s * 0.55f, cy + s * 0.35f)
-                path.moveTo(cx - s * 0.2f, cy + s * 0.35f)
-                path.lineTo(cx - s * 0.55f, cy + s * 0.35f)
-                path.lineTo(cx - s * 0.55f, cy)
+                path.moveTo(cx + s * 0.42f, cy + s)
+                path.lineTo(cx + s * 0.42f, cy - s * 0.62f)
+                path.lineTo(cx - s * 0.68f, cy + s * 0.42f)
+                path.moveTo(cx - s * 0.28f, cy + s * 0.42f)
+                path.lineTo(cx - s * 0.68f, cy + s * 0.42f)
+                path.lineTo(cx - s * 0.68f, cy + s * 0.02f)
             }
             Maneuver.TURN_SHARP_RIGHT -> {
-                path.moveTo(cx - s * 0.35f, cy + s)
-                path.lineTo(cx - s * 0.35f, cy - s * 0.3f)
-                path.lineTo(cx + s * 0.55f, cy + s * 0.35f)
-                path.moveTo(cx + s * 0.2f, cy + s * 0.35f)
-                path.lineTo(cx + s * 0.55f, cy + s * 0.35f)
-                path.lineTo(cx + s * 0.55f, cy)
+                path.moveTo(cx - s * 0.42f, cy + s)
+                path.lineTo(cx - s * 0.42f, cy - s * 0.62f)
+                path.lineTo(cx + s * 0.68f, cy + s * 0.42f)
+                path.moveTo(cx + s * 0.28f, cy + s * 0.42f)
+                path.lineTo(cx + s * 0.68f, cy + s * 0.42f)
+                path.lineTo(cx + s * 0.68f, cy + s * 0.02f)
             }
             Maneuver.TURN_SLIGHT_LEFT, Maneuver.RAMP_LEFT -> {
                 path.moveTo(cx + s * 0.3f, cy + s)
@@ -463,29 +463,46 @@ internal object TftManeuverVectorDrawer {
                 path.lineTo(cx + s * 0.78f, cy + s * 0.25f)
             }
             Maneuver.ROUNDABOUT_LEFT, Maneuver.ROUNDABOUT_RIGHT -> {
-                strokePaint.color = secondaryColor
-                canvas.drawCircle(cx, cy - s * 0.1f, s * 0.45f, strokePaint)
+                val prevStrokeWidth = strokePaint.strokeWidth
+                val ringRadius = s * 0.48f
+                val ringCy = cy + s * 0.02f
+                val ringStroke = (prevStrokeWidth * 0.68f).coerceAtLeast(3.5f)
+                strokePaint.strokeWidth = ringStroke
+                strokePaint.color = Color.argb(135, Color.red(secondaryColor), Color.green(secondaryColor), Color.blue(secondaryColor))
+                canvas.drawCircle(cx, ringCy, ringRadius, strokePaint)
+
+                strokePaint.strokeWidth = prevStrokeWidth
                 strokePaint.color = primaryColor
                 val dir = if (maneuver == Maneuver.ROUNDABOUT_LEFT) -1f else 1f
+                // Entry stem from bottom into roundabout ring
                 path.moveTo(cx, cy + s)
-                path.lineTo(cx, cy + s * 0.35f)
-                val exitX = cx + dir * s * 0.9f
-                val exitY = cy - s * 0.55f
-                path.moveTo(cx + dir * s * 0.45f, cy - s * 0.1f)
+                path.lineTo(cx, ringCy + ringRadius)
+                // Active arc segment around circle into exit branch (clockwise for left-exit flow, mirror for right)
+                arcRect.set(cx - ringRadius, ringCy - ringRadius, cx + ringRadius, ringCy + ringRadius)
+                val sweepDeg = if (maneuver == Maneuver.ROUNDABOUT_LEFT) 135f else -135f
+                path.arcTo(arcRect, 90f, sweepDeg, false)
+
+                val exitStartAngleRad = Math.toRadians(if (maneuver == Maneuver.ROUNDABOUT_LEFT) 225.0 else -45.0)
+                val exitStartX = cx + (ringRadius * kotlin.math.cos(exitStartAngleRad)).toFloat()
+                val exitStartY = ringCy + (ringRadius * kotlin.math.sin(exitStartAngleRad)).toFloat()
+                val exitX = cx + dir * s * 0.92f
+                val exitY = ringCy - s * 0.72f
+                path.moveTo(exitStartX, exitStartY)
                 path.lineTo(exitX, exitY)
-                // Directional chevron arrowhead on roundabout exit
-                path.moveTo(exitX - dir * s * 0.25f, exitY)
+                // Crisp chevron arrowhead aligned along 45deg outward exit ray
+                val wing = s * 0.38f
+                path.moveTo(exitX - dir * wing, exitY)
                 path.lineTo(exitX, exitY)
-                path.lineTo(exitX, exitY + s * 0.25f)
+                path.lineTo(exitX, exitY + wing)
 
                 if (exitNumber > 0 && textPaint != null) {
                     val prevAlign = textPaint.textAlign
                     val prevSize = textPaint.textSize
                     val prevColor = textPaint.color
                     textPaint.textAlign = Paint.Align.CENTER
-                    textPaint.textSize = s * 0.52f
+                    textPaint.textSize = (s * 0.48f).coerceAtLeast(11f)
                     textPaint.color = primaryColor
-                    canvas.drawText(exitNumber.toString(), cx, cy - s * 0.1f + s * 0.18f, textPaint)
+                    canvas.drawText(exitNumber.toString(), cx, ringCy + textPaint.textSize * 0.36f, textPaint)
                     textPaint.textAlign = prevAlign
                     textPaint.textSize = prevSize
                     textPaint.color = prevColor
@@ -500,12 +517,11 @@ internal object TftManeuverVectorDrawer {
                 return
             }
             else -> {
-                val shiftX = if (abs(maneuver.opcode.toInt()) == 69) -s * 0.35f else 0f
                 path.moveTo(cx, cy + s)
-                path.lineTo(cx + shiftX, cy - s * 0.8f)
-                path.moveTo(cx + shiftX - s * 0.4f, cy - s * 0.35f)
-                path.lineTo(cx + shiftX, cy - s * 0.85f)
-                path.lineTo(cx + shiftX + s * 0.4f, cy - s * 0.35f)
+                path.lineTo(cx, cy - s * 0.8f)
+                path.moveTo(cx - s * 0.4f, cy - s * 0.35f)
+                path.lineTo(cx, cy - s * 0.85f)
+                path.lineTo(cx + s * 0.4f, cy - s * 0.35f)
             }
         }
         canvas.drawPath(path, strokePaint)

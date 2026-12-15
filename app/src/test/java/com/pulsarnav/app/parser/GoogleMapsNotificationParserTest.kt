@@ -109,4 +109,42 @@ class GoogleMapsNotificationParserTest {
         assertEquals(Maneuver.TURN_RIGHT, parsed!!.maneuver)
         assertEquals("Av. Sao Jose Muller", parsed.streetName)
     }
+
+    @Test
+    fun parse_sharpLeftVariantsAndRoundaboutTemplatesMapAccurately() {
+        val sharpTurnLeft = GoogleMapsNotificationParser.parse(
+            title = "120 m",
+            text = "Sharp turn left onto Hill View Rd",
+            subtext = "2 km • 5 min"
+        )
+        assertEquals(Maneuver.TURN_SHARP_LEFT, sharpTurnLeft?.maneuver)
+
+        val sharpHyphenLeft = GoogleMapsNotificationParser.parse(
+            title = "80 m",
+            text = "Sharp-left toward Bypass",
+            subtext = "1 km • 2 min"
+        )
+        assertEquals(Maneuver.TURN_SHARP_LEFT, sharpHyphenLeft?.maneuver)
+
+        assertEquals(
+            Maneuver.ROUNDABOUT_LEFT,
+            ManeuverMatcher.maneuverFor("maneuver_roundabout_enter_and_exit_cw_normal_left")
+        )
+        assertEquals(
+            Maneuver.ROUNDABOUT_LEFT,
+            ManeuverMatcher.maneuverFor("maneuver_roundabout_enter_and_exit_cw_sharp_left")
+        )
+        assertEquals(
+            Maneuver.ROUNDABOUT_RIGHT,
+            ManeuverMatcher.maneuverFor("maneuver_roundabout_enter_and_exit_ccw_normal_right")
+        )
+        assertEquals(
+            Maneuver.TURN_SHARP_LEFT,
+            ManeuverMatcher.maneuverFor("maneuver_turn_sharp_left")
+        )
+        assertEquals(
+            Maneuver.TURN_SHARP_RIGHT,
+            ManeuverMatcher.maneuverFor("maneuver_turn_sharp_right")
+        )
+    }
 }

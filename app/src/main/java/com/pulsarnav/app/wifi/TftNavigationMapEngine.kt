@@ -498,11 +498,15 @@ object TftMapMathAndParser {
         val m = modifier?.lowercase(Locale.ROOT)?.trim().orEmpty()
         return when (t) {
             "arrive" -> Maneuver.DESTINATION_REACHED
-            "roundabout", "rotary", "exit roundabout", "exit rotary" -> {
+            "roundabout", "rotary", "roundabout turn", "exit roundabout", "exit rotary" -> {
                 if (m.contains("left")) Maneuver.ROUNDABOUT_LEFT else Maneuver.ROUNDABOUT_RIGHT
             }
             "fork" -> if (m.contains("left")) Maneuver.FORK_LEFT else Maneuver.FORK_RIGHT
-            "off ramp", "on ramp" -> if (m.contains("left")) Maneuver.RAMP_LEFT else Maneuver.RAMP_RIGHT
+            "off ramp", "on ramp" -> when (m) {
+                "sharp left" -> Maneuver.TURN_SHARP_LEFT
+                "sharp right" -> Maneuver.TURN_SHARP_RIGHT
+                else -> if (m.contains("left")) Maneuver.RAMP_LEFT else Maneuver.RAMP_RIGHT
+            }
             "merge" -> Maneuver.MERGE
             "depart" -> Maneuver.STRAIGHT
             "end of road", "turn", "new name", "continue", "notification" -> when (m) {
@@ -560,12 +564,14 @@ object TftMapMathAndParser {
             if (legs != null) {
                 for (l in 0 until legs.length()) {
                     val stepsArr = legs.getJSONObject(l).optJSONArray("steps") ?: continue
+                    var pendingRoundaboutExit = 0
+                    var pendingRoundaboutManeuver: Maneuver? = null
                     for (s in 0 until stepsArr.length()) {
                         val st = stepsArr.getJSONObject(s)
                         val mObj = st.optJSONObject("maneuver") ?: JSONObject()
                         val mType = mObj.optString("type")
                         val mMod = mObj.optString("modifier")
-                        val exitNum = mObj.optInt("exit", 0)
+                        val exitNumRaw = mObj.optInt("exit", 0)
                         val locArr = mObj.optJSONArray("location")
                         val stLoc = if (locArr != null && locArr.length() >= 2) {
                             GeoPoint(locArr.getDouble(1), locArr.getDouble(0))
@@ -575,7 +581,29 @@ object TftMapMathAndParser {
                         val stepDist = st.optDouble("distance", 0.0).coerceAtLeast(0.0)
                         val stepDur = st.optDouble("duration", 0.0).coerceAtLeast(0.0)
                         val roadName = st.optString("name", "").trim()
-                        val maneuver = mapOsrmManeuver(mType, mMod)
+                        val normalizedType = mType.lowercase(Locale.ROOT).trim()
+                        var maneuver = mapOsrmManeuver(mType, mMod)
+                        var exitNum = exitNumRaw
+
+                        when (normalizedType) {
+                            "roundabout", "rotary", "roundabout turn" -> {
+                                pendingRoundaboutExit = exitNumRaw
+                                pendingRoundaboutManeuver = maneuver
+                            }
+                            "exit roundabout", "exit rotary" -> {
+                                if (exitNum == 0 && pendingRoundaboutExit > 0) {
+                                    exitNum = pendingRoundaboutExit
+                                }
+                                pendingRoundaboutManeuver?.let { maneuver = it }
+                                pendingRoundaboutExit = 0
+                                pendingRoundaboutManeuver = null
+                            }
+                            else -> {
+                                pendingRoundaboutExit = 0
+                                pendingRoundaboutManeuver = null
+                            }
+                        }
+
                         val title = roadName.ifBlank { maneuver.description }
                         parsedSteps.add(
                             RouteStepPlan(

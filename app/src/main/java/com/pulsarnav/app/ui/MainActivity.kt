@@ -1358,7 +1358,7 @@ class MainActivity : AppCompatActivity() {
                 if (roundaboutTestState == 1) {
                     roundaboutTestState = 2
                     bleManager.startSimulation(Maneuver.ROUNDABOUT_LEFT, 200, "Exit 2 • Ring Road", roundaboutExit = 2)
-                    updateNavDisplay(Maneuver.ROUNDABOUT_LEFT, "200 m", "Exit 2 • Ring Road", "7 min ETA")
+                    updateNavDisplay(Maneuver.ROUNDABOUT_LEFT, "200 m", "Exit 2 • Ring Road", "7 min ETA", roundaboutExit = 2)
                     binding.tabSettings.btnTestRoundabout.text = "↺  Testing Exit 2 (Tap to Stop)"
                     showFeedback("Simulating Roundabout Exit 2 (OTC byte 7 = 0x02)")
                 } else {
@@ -7603,7 +7603,7 @@ class MainActivity : AppCompatActivity() {
                             } else {
                                 mapUi.remainingEtaText.ifBlank { "Active Route" }
                             }
-                            updateNavDisplay(step.maneuver, dist, street, etaStr)
+                            updateNavDisplay(step.maneuver, dist, street, etaStr, step.roundaboutExit)
                         } else if (!bleManager.isSimulationRunning.value) {
                             binding.tabSettings.tvDistance.text = "-- m"
                             binding.tabSettings.tvStreetName.text = if (!isNotificationAccessGranted()) {
@@ -7670,10 +7670,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateNavDisplay(m: Maneuver, distText: String, street: String, etaText: String) {
+    private fun updateNavDisplay(m: Maneuver, distText: String, street: String, etaText: String, roundaboutExit: Int = 0) {
         binding.tabSettings.tvDistance.text = distText
         binding.tabSettings.tvStreetName.text = street
-        binding.tabSettings.tvManeuverIcon.text = getArrowForManeuver(m)
+        binding.tabSettings.tvManeuverIcon.text = if (
+            roundaboutExit > 0 && (m == Maneuver.ROUNDABOUT_LEFT || m == Maneuver.ROUNDABOUT_RIGHT)
+        ) {
+            "${getArrowForManeuver(m)}$roundaboutExit"
+        } else {
+            getArrowForManeuver(m)
+        }
         binding.tabSettings.tvEtaBadge.text = etaText
     }
 
@@ -8311,11 +8317,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun getArrowForManeuver(m: Maneuver): String {
         return when (m) {
-            Maneuver.TURN_LEFT, Maneuver.TURN_SHARP_LEFT, Maneuver.KEEP_LEFT, Maneuver.FORK_LEFT, Maneuver.RAMP_LEFT -> "⬅"
-            Maneuver.TURN_RIGHT, Maneuver.TURN_SHARP_RIGHT, Maneuver.KEEP_RIGHT, Maneuver.FORK_RIGHT, Maneuver.RAMP_RIGHT -> "➡"
+            Maneuver.TURN_LEFT, Maneuver.KEEP_LEFT, Maneuver.FORK_LEFT, Maneuver.RAMP_LEFT -> "⬅"
+            Maneuver.TURN_RIGHT, Maneuver.KEEP_RIGHT, Maneuver.FORK_RIGHT, Maneuver.RAMP_RIGHT -> "➡"
+            Maneuver.TURN_SHARP_LEFT -> "↙"
+            Maneuver.TURN_SHARP_RIGHT -> "↘"
             Maneuver.TURN_SLIGHT_LEFT -> "↖"
             Maneuver.TURN_SLIGHT_RIGHT -> "↗"
-            Maneuver.U_TURN_LEFT, Maneuver.U_TURN_RIGHT -> "↩"
+            Maneuver.U_TURN_LEFT -> "↩"
+            Maneuver.U_TURN_RIGHT -> "↪"
             Maneuver.ROUNDABOUT_LEFT -> "↺"
             Maneuver.ROUNDABOUT_RIGHT -> "↻"
             Maneuver.DESTINATION_REACHED -> "ARRIVED"
