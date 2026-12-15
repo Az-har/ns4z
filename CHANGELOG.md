@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.33] - 2026-12-15
+
+### Fixed & Improved
+- **Navigation & GPS Startup Fixes (`TftNavigationMapEngine.kt`, `TftWifiMirrorManager.kt`, `MainActivity.kt`, `GoogleMapsNotificationListener.kt`)**:
+  - Fixed a silent GPS lock bug (`LiveMap: GPS tracking started (gps=false, net=false)` -> stopped 22ms later) where `startLocationTracking()` marked `gpsListening = true` even when zero location providers registered, permanently preventing future GPS updates in the session. Added Android 12+ `FUSED_PROVIDER` support alongside `GPS_PROVIDER` and `NETWORK_PROVIDER`.
+  - Fixed `TftWifiMirrorManager.startInternal()` starting and immediately cancelling LiveMap GPS before verifying Wi-Fi/SoftAP preconditions, and added `[TFT_WIFI]` error logging to `DebugLogRepository`.
+  - Added `ACCESS_FINE_LOCATION` to TFT/Navigation permissions on Android 13+, un-hid the top bar `GPS OFF` warning chip on Android 12+, and added `ensureLocationReadyForNavigation()` so tapping Search / Home / Work / Share -> PulsarNav prompts cleanly for Fine Location & Location toggle if disabled.
+  - Added rate-limited diagnostic logging when an ongoing Google Maps / Waze notification lacks parseable turn-by-turn data.
+- **Home / Cockpit Visual Hierarchy & Material 3 Polish (`tab_cockpit.xml`, `bg_ather_search.xml`, `bg_bottom_sheet_obsidian.xml`, `MainActivity.kt`)**:
+  - Moved the full-pill `28dp` Destination Search bar and `Home`/`Work` shortcut tiles immediately below the Connection card so navigation actions sit front-and-center without scrolling.
+  - Replaced the tall 3-button vertical mode stack with a compact horizontal 3-pill segmented mode bar (`BLE TBT` | `TFT Map` | `Mirror`) and added soft Light-mode card elevation (`2dp`) instead of heavy grid borders.
+
+---
+
 ## [1.3.32] - 2026-12-15
 
 ### Improved & Refactored

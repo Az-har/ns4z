@@ -272,7 +272,18 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
             secondaryInfo = secondaryInfo,
             progressMax = progressMax,
             iconObj = iconObj
-        ) ?: return
+        )
+        if (parsedStep == null) {
+            DebugLogRepository.logRateLimited(
+                key = "maps_parse_null_${sbn.packageName}",
+                minIntervalMs = 10_000L,
+                category = DebugCategory.MAPS,
+                tag = sourceName,
+                summary = "Ongoing $sourceName notification lacked turn data",
+                detail = "title=${title?.take(40)} text=${text?.take(40)} prim=${primaryInfo?.take(40)}"
+            )
+            return
+        }
 
         activeNavKey = sbn.key
         activeNavPackage = sbn.packageName

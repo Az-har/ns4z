@@ -450,6 +450,46 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
             activePassword = password
             activeSourceMode = source
 
+            val existing = findAlreadyConnectedClusterWifi()
+            if (existing == null) {
+                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+                if (wm?.isWifiEnabled == false) {
+                    val err = "Wi-Fi is turned off. Turn on Wi-Fi in Android Settings to connect."
+                    com.pulsarnav.app.debug.DebugLogRepository.error("TFT_WIFI", "Mirror aborted: $err")
+                    _mirrorState.value = TftMirrorState(
+                        status = TftMirrorStatus.ERROR,
+                        source = source,
+                        ssid = ssid,
+                        errorMessage = err
+                    )
+                    return false
+                }
+
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                    val err = "Join bike Wi-Fi hotspot \"$ssid\" in Android Settings first, then start mirror."
+                    com.pulsarnav.app.debug.DebugLogRepository.error("TFT_WIFI", "Mirror aborted: $err")
+                    _mirrorState.value = TftMirrorState(
+                        status = TftMirrorStatus.ERROR,
+                        source = source,
+                        ssid = ssid,
+                        errorMessage = err
+                    )
+                    return false
+                }
+
+                if (password.isBlank()) {
+                    val err = "Enter Bike VIN or SoftAP WPA2 Password in TFT Wi-Fi Config (or join \"$ssid\" via Android Settings)."
+                    com.pulsarnav.app.debug.DebugLogRepository.error("TFT_WIFI", "Mirror aborted: $err (ssid=$ssid)")
+                    _mirrorState.value = TftMirrorState(
+                        status = TftMirrorStatus.ERROR,
+                        source = source,
+                        ssid = ssid,
+                        errorMessage = err
+                    )
+                    return false
+                }
+            }
+
             val displayOk = if (source == TftMirrorSource.LIVE_SCREEN_CAST && projection != null) {
                 stopLiveMapIfUnused()
                 displayController.startLiveScreenCast(projection)
@@ -477,46 +517,11 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
             clusterStreamingEnabled.set(true)
             acquireMirrorLocks()
 
-            val existing = findAlreadyConnectedClusterWifi()
             if (existing != null) {
                 val (net, host) = existing
                 Log.i(TAG, "Adopting already-connected SoftAP Wi-Fi network toward $host")
                 onClusterWifiReady(net, host, ssid, source)
                 return true
-            }
-
-            val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
-            if (wm?.isWifiEnabled == false) {
-                stopMirroringLocked(preserveErrorState = true)
-                _mirrorState.value = TftMirrorState(
-                    status = TftMirrorStatus.ERROR,
-                    source = source,
-                    ssid = ssid,
-                    errorMessage = "Wi-Fi is turned off. Turn on Wi-Fi in Android Settings to connect."
-                )
-                return false
-            }
-
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                stopMirroringLocked(preserveErrorState = true)
-                _mirrorState.value = TftMirrorState(
-                    status = TftMirrorStatus.ERROR,
-                    source = source,
-                    ssid = ssid,
-                    errorMessage = "Join bike Wi-Fi hotspot \"$ssid\" in Android Settings first, then start mirror."
-                )
-                return false
-            }
-
-            if (password.isBlank()) {
-                stopMirroringLocked(preserveErrorState = true)
-                _mirrorState.value = TftMirrorState(
-                    status = TftMirrorStatus.ERROR,
-                    source = source,
-                    ssid = ssid,
-                    errorMessage = "Enter Bike VIN or SoftAP WPA2 Password in TFT Wi-Fi Settings (or join \"$ssid\" via Android Settings)."
-                )
-                return false
             }
 
             _mirrorState.value = TftMirrorState(

@@ -260,6 +260,63 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var pendingNavLocationAction: (() -> Unit)? = null
+    private val navLocationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        updateHardwareReadinessUi()
+        val action = pendingNavLocationAction
+        pendingNavLocationAction = null
+        action?.invoke()
+    }
+
+    private fun isDeviceLocationEnabled(): Boolean {
+        val lm = getSystemService(LOCATION_SERVICE) as? LocationManager ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            lm.isLocationEnabled
+        } else {
+            lm.isProviderEnabled(LocationManager.GPS_PROVIDER) || lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+        }
+    }
+
+    private fun hasAnyLocationPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    private fun ensureLocationReadyForNavigation(onReady: () -> Unit) {
+        if (!hasAnyLocationPermission()) {
+            pendingNavLocationAction = {
+                if (hasAnyLocationPermission()) {
+                    TftNavigationMapEngine.getInstance(this).startLocationTracking()
+                    if (!isDeviceLocationEnabled()) {
+                        showFeedback("Turn ON phone Location (GPS) for live routing", isAlert = true)
+                    }
+                } else {
+                    showFeedback("Location permission needed for live GPS routing", isAlert = true)
+                }
+                onReady()
+            }
+            navLocationPermissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            )
+            return
+        }
+        if (!isDeviceLocationEnabled()) {
+            MaterialAlertDialogBuilder(this, R.style.ObsidianAlertDialog)
+                .setTitle("Turn On Location (GPS)")
+                .setMessage("PulsarNav needs phone Location turned ON for Open TFT Map tracking and route directions.")
+                .setPositiveButton("Location Settings") { _, _ ->
+                    try {
+                        startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                    } catch (_: Exception) {}
+                }
+                .setNegativeButton("Continue") { _, _ -> onReady() }
+                .show()
+            return
+        }
+        onReady()
+    }
+
     private var pendingSosAction: (() -> Unit)? = null
     private val sosPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -3361,6 +3418,8 @@ class MainActivity : AppCompatActivity() {
         )
         for (card in contentCards) {
             card.setCardBackgroundColor(theme.cardColor)
+            card.cardElevation = if (theme.isLight) dpToPx(2).toFloat() else 0f
+            card.strokeWidth = if (theme.isLight) 0 else dpToPx(1)
             card.strokeColor = theme.cardBorderColor
         }
 
@@ -3472,11 +3531,12 @@ class MainActivity : AppCompatActivity() {
 
         val searchBg = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-            cornerRadius = dpToPx(14).toFloat()
-            setColor(if (theme.isLight) Color.parseColor("#FFFFFF") else Color.parseColor("#222128"))
+            cornerRadius = dpToPx(28).toFloat()
+            setColor(theme.cardColor)
             setStroke(dpToPx(1), theme.cardBorderColor)
         }
         binding.tabCockpit.layoutSearchBar.background = searchBg
+        binding.tabCockpit.layoutSearchBar.elevation = if (theme.isLight) dpToPx(2).toFloat() else 0f
         binding.tabCockpit.tvConnectionStatus.setTextColor(theme.textPrimaryColor)
         binding.tabCockpit.tvSubStatus.setTextColor(theme.textSecondaryColor)
 
@@ -5465,6 +5525,12 @@ class MainActivity : AppCompatActivity() {
         } else {
             styleSecondary(binding.tabCockpit.btnCastLiveScreen, subtleHighlight = false)
         }
+
+        binding.tabCockpit.tvTftWifiMeta.text = when (selectedMode) {
+            AppSettings.NAV_MODE_BLUETOOTH -> "BLE TBT active • Streams turn-by-turn arrows from Google Maps"
+            AppSettings.NAV_MODE_SCREEN_MIRROR -> "Mirror active • Casts phone screen directly to TFT cluster"
+            else -> "Open TFT Map active • Streams 800×480 live GPS map even locked"
+        }
     }
 
     private fun launchTftScreenCapture() {
@@ -5501,11 +5567,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun getMissingTftWifiPermissions(): List<String> {
-        val required = mutableListOf<String>()
+        val required = mutableListOf(Manifest.permission.ACCESS_FINE_LOCATION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             required.add(Manifest.permission.NEARBY_WIFI_DEVICES)
-        } else {
-            required.add(Manifest.permission.ACCESS_FINE_LOCATION)
         }
         return required.filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
@@ -5514,6 +5578,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun getMissingPermissions(): List<String> {
         val required = getMissingBlePermissions().toMutableList()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            required.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 required.add(Manifest.permission.POST_NOTIFICATIONS)
@@ -5612,19 +5679,21 @@ class MainActivity : AppCompatActivity() {
             locManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
         }
         val isGpsRequiredForBle = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
+        val hasFineLoc = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
         val missingBle = getMissingBlePermissions()
-        val hasPerms = missingBle.isEmpty()
+        val hasBlePerms = missingBle.isEmpty()
+        val hasPerms = hasBlePerms && hasFineLoc
 
         binding.chipBtWarning.visibility = if (!isBtOn) View.VISIBLE else View.GONE
-        binding.chipGpsWarning.visibility = if (isGpsRequiredForBle && !isGpsOn) View.VISIBLE else View.GONE
+        binding.chipGpsWarning.visibility = if (!isGpsOn) View.VISIBLE else View.GONE
         binding.chipPermWarning.visibility = if (!hasPerms) View.VISIBLE else View.GONE
 
         val isConnected = bleManager.connectionState.value is BleConnectionState.Connected
         if (!isConnected) {
             when {
-                !hasPerms -> {
-                    binding.tabCockpit.tvSubStatus.text = "Permissions needed: Tap PERMS NEEDED above"
+                !hasBlePerms -> {
+                    binding.tabCockpit.tvSubStatus.text = "Permissions needed: Tap PERMS above"
                     binding.tabCockpit.tvSubStatus.setTextColor(ContextCompat.getColor(this, R.color.amber_accent))
                 }
                 !isBtOn && isGpsRequiredForBle && !isGpsOn -> {
@@ -7003,11 +7072,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startTftRouteFromSharedInput(rawInput: String) {
-        showNavigationHubBottomSheet(initialInput = rawInput, autoStart = true)
+        ensureLocationReadyForNavigation {
+            showNavigationHubBottomSheet(initialInput = rawInput, autoStart = true)
+        }
     }
 
     private fun showDestinationSearchAndRouteDialog() {
-        showNavigationHubBottomSheet()
+        ensureLocationReadyForNavigation {
+            showNavigationHubBottomSheet()
+        }
     }
 
     @SuppressLint("InflateParams")

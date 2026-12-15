@@ -1313,20 +1313,51 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             }
             val looper = thread.looper
 
-            val gpsEnabled = hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)
-            val netEnabled = lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
+            val gpsEnabled = hasFine && runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)
+            val netEnabled = runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)
+            val fusedEnabled = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                runCatching { lm.isProviderEnabled(LocationManager.FUSED_PROVIDER) }.getOrDefault(false)
+
+            var registeredCount = 0
             if (gpsEnabled) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 2f, locationListener, looper)
+                runCatching {
+                    lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 2f, locationListener, looper)
+                    registeredCount++
+                }
             }
             if (netEnabled) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 10f, locationListener, looper)
+                runCatching {
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 10f, locationListener, looper)
+                    registeredCount++
+                }
             }
-            gpsListening = true
-            Log.i(TAG, "Started lock-proof GPS location tracking on dedicated background HandlerThread")
-            DebugLogRepository.maps(
-                "LiveMap",
-                "GPS tracking started (gps=$gpsEnabled, net=$netEnabled)"
-            )
+            if (fusedEnabled) {
+                runCatching {
+                    lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1500L, 4f, locationListener, looper)
+                    registeredCount++
+                }
+            }
+
+            if (registeredCount > 0) {
+                gpsListening = true
+                Log.i(TAG, "Started lock-proof GPS location tracking on dedicated background HandlerThread")
+                DebugLogRepository.maps(
+                    "LiveMap",
+                    "GPS tracking started (gps=$gpsEnabled, net=$netEnabled, fused=$fusedEnabled)"
+                )
+            } else {
+                gpsListening = false
+                locationThread?.quitSafely()
+                locationThread = null
+                locationHandler = null
+                val reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !lm.isLocationEnabled) {
+                    "Phone Location/GPS toggle is OFF"
+                } else {
+                    "No active GPS/Network location provider (gps=$gpsEnabled, net=$netEnabled, fused=$fusedEnabled)"
+                }
+                _uiState.update { it.copy(statusMessage = reason) }
+                DebugLogRepository.error("LiveMap", "GPS tracking inactive: $reason")
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Unable to start GPS updates: ${e.message}")
             DebugLogRepository.error("LiveMap", "Failed to start GPS tracking: ${e.message}")
