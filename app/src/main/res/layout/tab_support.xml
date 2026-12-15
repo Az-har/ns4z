@@ -3,16 +3,19 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:clipToPadding="false"
     android:fillViewport="true"
     android:visibility="gone">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:orientation="vertical"
         android:paddingHorizontal="16dp"
-        android:paddingTop="12dp"
-        android:paddingBottom="24dp">
+        android:paddingTop="6dp"
+        android:paddingBottom="112dp">
 
         <!-- Maintenance Summary Dashboard (Ather Support Equivalent) -->
         <com.google.android.material.card.MaterialCardView
@@ -234,12 +237,12 @@
                 <com.google.android.material.progressindicator.LinearProgressIndicator
                     android:id="@+id/progressSupportService"
                     android:layout_width="match_parent"
-                    android:layout_height="8dp"
+                    android:layout_height="6dp"
                     android:layout_marginTop="8dp"
                     android:progress="0"
                     app:indicatorColor="@color/wine_red"
                     app:trackColor="@color/surface_border"
-                    app:trackCornerRadius="4dp" />
+                    app:trackCornerRadius="3dp" />
 
                 <TextView
                     android:id="@+id/tvSupportHealthNote"
@@ -252,15 +255,15 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Chain Clean & Lube Card (NS200 Specific: 500 km) -->
+        <!-- Maintenance Group (Chain Clean + Periodic Service) -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardChainLube"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="@dimen/card_margin_bottom"
+            android:layout_marginBottom="3dp"
             app:cardBackgroundColor="@color/surface_card"
-            app:cardCornerRadius="@dimen/card_corner_radius"
             app:cardElevation="0dp"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.NS4Z.GroupTop"
             app:strokeColor="@color/surface_border"
             app:strokeWidth="@dimen/card_stroke_width">
 
@@ -306,12 +309,12 @@
                 <com.google.android.material.progressindicator.LinearProgressIndicator
                     android:id="@+id/progressChain"
                     android:layout_width="match_parent"
-                    android:layout_height="8dp"
+                    android:layout_height="6dp"
                     android:layout_marginTop="12dp"
                     android:progress="100"
                     app:indicatorColor="@color/wine_red"
                     app:trackColor="@color/surface_border"
-                    app:trackCornerRadius="4dp" />
+                    app:trackCornerRadius="3dp" />
 
                 <!-- Glove-Friendly Primary Action Button -->
                 <com.google.android.material.button.MaterialButton
@@ -324,21 +327,21 @@
                     android:textColor="@color/wine_red_light"
                     android:textSize="13sp"
                     android:textStyle="bold"
-                    app:cornerRadius="@dimen/btn_corner_radius"
+                    app:cornerRadius="26dp"
                     app:strokeColor="@color/wine_red_border"
                     app:strokeWidth="@dimen/card_stroke_width" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Periodic Service & Engine Oil Card (5000 km) -->
+        <!-- Periodic Service & Engine Oil Card (GroupBottom) -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardService"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="@dimen/card_margin_bottom"
             app:cardBackgroundColor="@color/surface_card"
-            app:cardCornerRadius="@dimen/card_corner_radius"
             app:cardElevation="0dp"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.NS4Z.GroupBottom"
             app:strokeColor="@color/surface_border"
             app:strokeWidth="@dimen/card_stroke_width">
 
@@ -431,18 +434,18 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Bike Issues & Repair Checklist Card (To-Do App) -->
+        <!-- Support & Issues Grouped Stack -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardBikeIssues"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="@dimen/card_margin_bottom"
+            android:layout_marginBottom="3dp"
             android:clickable="true"
             android:focusable="true"
             android:foreground="?attr/selectableItemBackground"
             app:cardBackgroundColor="@color/surface_card"
-            app:cardCornerRadius="@dimen/card_corner_radius"
             app:cardElevation="0dp"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.NS4Z.GroupTop"
             app:strokeColor="@color/surface_border"
             app:strokeWidth="@dimen/card_stroke_width">
 
@@ -516,8 +519,8 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="@dimen/card_margin_bottom"
             app:cardBackgroundColor="@color/surface_card"
-            app:cardCornerRadius="@dimen/card_corner_radius"
             app:cardElevation="0dp"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.NS4Z.GroupBottom"
             app:strokeColor="@color/surface_border"
             app:strokeWidth="@dimen/card_stroke_width">
 

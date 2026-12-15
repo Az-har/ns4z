@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="60dp"
+    android:height="60dp"
+    android:viewportWidth="60"
+    android:viewportHeight="60">
+    <!-- M3 Expressive rotated rounded diamond / gem silhouette -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M24,6 C27.5,2.5 32.5,2.5 36,6 L54,24 C57.5,27.5 57.5,32.5 54,36 L36,54 C32.5,57.5 27.5,57.5 24,54 L6,36 C2.5,32.5 2.5,27.5 6,24 Z" />
+</vector>

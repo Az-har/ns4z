@@ -3,16 +3,19 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
+    android:clipToPadding="false"
     android:fillViewport="true"
     android:visibility="gone">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:clipChildren="false"
+        android:clipToPadding="false"
         android:orientation="vertical"
         android:paddingHorizontal="16dp"
-        android:paddingTop="12dp"
-        android:paddingBottom="24dp">
+        android:paddingTop="6dp"
+        android:paddingBottom="112dp">
 
         <!-- Fuel Tank & Efficiency Analytics (Hero Summary Dashboard) -->
         <com.google.android.material.card.MaterialCardView
@@ -233,12 +236,12 @@
                 <com.google.android.material.progressindicator.LinearProgressIndicator
                     android:id="@+id/progressFuelInvestment"
                     android:layout_width="match_parent"
-                    android:layout_height="8dp"
+                    android:layout_height="6dp"
                     android:layout_marginTop="8dp"
                     android:progress="0"
                     app:indicatorColor="@color/wine_red"
                     app:trackColor="@color/surface_border"
-                    app:trackCornerRadius="4dp" />
+                    app:trackCornerRadius="3dp" />
 
                 <TextView
                     android:id="@+id/tvFuelRatioCaption"
@@ -251,15 +254,15 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Refuel Logging Card (Ather Quick Log Equivalent) -->
+        <!-- Refuel & Fuel Finder Grouped Stack (PennyWise GroupedList) -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardAddFuel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="@dimen/card_margin_bottom"
+            android:layout_marginBottom="3dp"
             app:cardBackgroundColor="@color/surface_card"
-            app:cardCornerRadius="@dimen/card_corner_radius"
             app:cardElevation="0dp"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.NS4Z.GroupTop"
             app:strokeColor="@color/surface_border"
             app:strokeWidth="@dimen/card_stroke_width">
 
@@ -272,7 +275,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Refuel your Pulsar"
+                    android:text="Refuel your Ride"
                     android:textColor="@color/text_primary"
                     android:textSize="16sp"
                     android:textStyle="bold" />
@@ -296,7 +299,7 @@
                     android:textColor="@color/wine_red_light"
                     android:textSize="14sp"
                     android:textStyle="bold"
-                    app:cornerRadius="@dimen/btn_corner_radius"
+                    app:cornerRadius="26dp"
                     app:strokeColor="@color/wine_red_border"
                     app:strokeWidth="@dimen/card_stroke_width" />
 
@@ -351,15 +354,15 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Nearby Fuel Stations (Ather Grid Public Fast Chargers Equivalent) -->
+        <!-- Nearby Fuel Stations (Bottom of Fuel Action Group) -->
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardNearbyPumps"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="@dimen/card_margin_bottom"
             app:cardBackgroundColor="@color/surface_card"
-            app:cardCornerRadius="@dimen/card_corner_radius"
             app:cardElevation="0dp"
+            app:shapeAppearanceOverlay="@style/ShapeAppearance.NS4Z.GroupBottom"
             app:strokeColor="@color/surface_border"
             app:strokeWidth="@dimen/card_stroke_width">
 
@@ -420,7 +423,7 @@
                     android:textColor="@color/on_primary"
                     android:textSize="14sp"
                     android:textStyle="bold"
-                    app:cornerRadius="@dimen/btn_corner_radius" />
+                    app:cornerRadius="26dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

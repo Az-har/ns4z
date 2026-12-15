@@ -1,16 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- M3 Card Uniform Metrics -->
-    <dimen name="card_corner_radius">20dp</dimen>
-    <dimen name="card_corner_radius_small">16dp</dimen>
+    <!-- PennyWise-Inspired M3 Expressive Card Metrics -->
+    <dimen name="card_corner_radius">24dp</dimen>
+    <dimen name="card_corner_radius_small">18dp</dimen>
+    <dimen name="card_corner_group_outer">22dp</dimen>
+    <dimen name="card_corner_group_inner">6dp</dimen>
     <dimen name="card_stroke_width">1dp</dimen>
-    <dimen name="card_padding">16dp</dimen>
+    <dimen name="card_padding">18dp</dimen>
     <dimen name="card_margin_bottom">12dp</dimen>
 
     <!-- Button Heights & Dimensions -->
     <dimen name="btn_height_primary">52dp</dimen>
     <dimen name="btn_height_secondary">48dp</dimen>
     <dimen name="btn_height_compact">44dp</dimen>
-    <dimen name="btn_corner_radius">16dp</dimen>
-    <dimen name="btn_corner_radius_compact">12dp</dimen>
+    <dimen name="btn_corner_radius">18dp</dimen>
+    <dimen name="btn_corner_radius_compact">14dp</dimen>
 </resources>

@@ -53,4 +53,26 @@
     <style name="ObsidianBottomSheetModal" parent="Widget.Material3.BottomSheet.Modal">
         <item name="backgroundTint">@color/surface</item>
     </style>
+
+    <!-- PennyWise-Inspired Grouped Card Shapes (22dp outer / 6dp interior seam) -->
+    <style name="ShapeAppearance.NS4Z.GroupTop" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">@dimen/card_corner_group_outer</item>
+        <item name="cornerSizeTopRight">@dimen/card_corner_group_outer</item>
+        <item name="cornerSizeBottomLeft">@dimen/card_corner_group_inner</item>
+        <item name="cornerSizeBottomRight">@dimen/card_corner_group_inner</item>
+    </style>
+
+    <style name="ShapeAppearance.NS4Z.GroupMiddle" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/card_corner_group_inner</item>
+    </style>
+
+    <style name="ShapeAppearance.NS4Z.GroupBottom" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSizeTopLeft">@dimen/card_corner_group_inner</item>
+        <item name="cornerSizeTopRight">@dimen/card_corner_group_inner</item>
+        <item name="cornerSizeBottomLeft">@dimen/card_corner_group_outer</item>
+        <item name="cornerSizeBottomRight">@dimen/card_corner_group_outer</item>
+    </style>
 </resources>

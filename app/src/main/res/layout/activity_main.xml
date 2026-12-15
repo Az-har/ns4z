@@ -6,7 +6,7 @@
     android:layout_height="match_parent"
     android:background="@color/background">
 
-    <!-- Top Fixed App Bar -->
+    <!-- Editorial Top Bar (Open, borderless M3 Expressive hierarchy) -->
     <LinearLayout
         android:id="@+id/layoutTopBar"
         android:layout_width="match_parent"
@@ -17,133 +17,147 @@
         android:orientation="horizontal"
         android:paddingHorizontal="20dp"
         android:paddingTop="14dp"
-        android:paddingBottom="14dp">
+        android:paddingBottom="10dp">
 
         <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="vertical">
 
             <TextView
-                android:id="@+id/tvTopBarTitle"
+                android:id="@+id/tvTopGreeting"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:letterSpacing="-0.02"
-                android:text="NS4Z"
-                android:textColor="@color/text_primary"
-                android:textSize="21sp"
+                android:letterSpacing="0.08"
+                android:text="RIDE COCKPIT"
+                android:textColor="@color/text_tertiary"
+                android:textSize="10sp"
                 android:textStyle="bold" />
 
             <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="10dp"
-                android:background="@drawable/pill_badge"
+                android:layout_marginTop="2dp"
                 android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="9dp"
-                android:paddingVertical="4dp">
-
-                <View
-                    android:id="@+id/viewTopConnectionDot"
-                    android:layout_width="7dp"
-                    android:layout_height="7dp"
-                    android:background="@drawable/circle_dot"
-                    android:backgroundTint="@color/status_disconnected" />
+                android:orientation="horizontal">
 
                 <TextView
-                    android:id="@+id/tvTopConnectionStatus"
+                    android:id="@+id/tvTopBarTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="5dp"
-                    android:letterSpacing="0.06"
-                    android:text="OFFLINE"
-                    android:textColor="@color/text_tertiary"
-                    android:textSize="10sp"
+                    android:letterSpacing="-0.03"
+                    android:text="NS4Z"
+                    android:textColor="@color/text_primary"
+                    android:textSize="26sp"
                     android:textStyle="bold" />
-            </LinearLayout>
-
-            <!-- Non-blocking Hardware Readiness Clues (Bluetooth & GPS status) -->
-            <HorizontalScrollView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:scrollbars="none">
 
                 <LinearLayout
-                    android:id="@+id/layoutHardwareWarnings"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:background="@drawable/pill_badge"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="9dp"
+                    android:paddingVertical="4dp">
+
+                    <View
+                        android:id="@+id/viewTopConnectionDot"
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
+                        android:background="@drawable/circle_dot"
+                        android:backgroundTint="@color/status_disconnected" />
 
                     <TextView
-                        android:id="@+id/chipBtWarning"
+                        android:id="@+id/tvTopConnectionStatus"
                         android:layout_width="wrap_content"
-                        android:layout_height="30dp"
-                        android:minHeight="30dp"
-                        android:layout_marginEnd="6dp"
-                        android:background="@drawable/pill_badge"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?attr/selectableItemBackground"
-                        android:gravity="center"
-                        android:paddingHorizontal="10dp"
-                        android:singleLine="true"
-                        android:text="BT OFF"
-                        android:textColor="@color/amber_accent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:letterSpacing="0.06"
+                        android:text="OFFLINE"
+                        android:textColor="@color/text_tertiary"
                         android:textSize="10sp"
-                        android:textStyle="bold"
-                        android:visibility="gone" />
-
-                    <TextView
-                        android:id="@+id/chipGpsWarning"
-                        android:layout_width="wrap_content"
-                        android:layout_height="30dp"
-                        android:minHeight="30dp"
-                        android:background="@drawable/pill_badge"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?attr/selectableItemBackground"
-                        android:gravity="center"
-                        android:paddingHorizontal="10dp"
-                        android:singleLine="true"
-                        android:text="GPS OFF"
-                        android:textColor="@color/amber_accent"
-                        android:textSize="10sp"
-                        android:textStyle="bold"
-                        android:visibility="gone" />
-
-                    <TextView
-                        android:id="@+id/chipPermWarning"
-                        android:layout_width="wrap_content"
-                        android:layout_height="30dp"
-                        android:minHeight="30dp"
-                        android:layout_marginStart="6dp"
-                        android:background="@drawable/pill_badge"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:foreground="?attr/selectableItemBackground"
-                        android:gravity="center"
-                        android:paddingHorizontal="10dp"
-                        android:singleLine="true"
-                        android:text="PERMS"
-                        android:textColor="@color/amber_accent"
-                        android:textSize="10sp"
-                        android:textStyle="bold"
-                        android:visibility="gone" />
+                        android:textStyle="bold" />
                 </LinearLayout>
-            </HorizontalScrollView>
+
+                <!-- Non-blocking Hardware Readiness Clues -->
+                <HorizontalScrollView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/layoutHardwareWarnings"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/chipBtWarning"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/pill_badge"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:gravity="center"
+                            android:paddingHorizontal="9dp"
+                            android:singleLine="true"
+                            android:text="BT OFF"
+                            android:textColor="@color/amber_accent"
+                            android:textSize="10sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/chipGpsWarning"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:background="@drawable/pill_badge"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:gravity="center"
+                            android:paddingHorizontal="9dp"
+                            android:singleLine="true"
+                            android:text="GPS OFF"
+                            android:textColor="@color/amber_accent"
+                            android:textSize="10sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+
+                        <TextView
+                            android:id="@+id/chipPermWarning"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_marginStart="6dp"
+                            android:background="@drawable/pill_badge"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:foreground="?attr/selectableItemBackground"
+                            android:gravity="center"
+                            android:paddingHorizontal="9dp"
+                            android:singleLine="true"
+                            android:text="PERMS"
+                            android:textColor="@color/amber_accent"
+                            android:textSize="10sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
+                    </LinearLayout>
+                </HorizontalScrollView>
+            </LinearLayout>
         </LinearLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnTopSos"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="wrap_content"
-            android:layout_height="36dp"
-            android:minHeight="36dp"
+            android:layout_height="38dp"
+            android:minHeight="38dp"
             android:minWidth="0dp"
             android:insetTop="0dp"
             android:insetBottom="0dp"
@@ -155,26 +169,27 @@
             android:textColor="@color/wine_red_light"
             android:textSize="12sp"
             android:textStyle="bold"
-            app:cornerRadius="18dp"
+            app:cornerRadius="19dp"
             app:strokeColor="@color/wine_red_border"
             app:strokeWidth="1dp" />
     </LinearLayout>
 
+    <!-- Invisible separator anchor kept for compatibility -->
     <View
         android:id="@+id/viewTopDivider"
         android:layout_width="match_parent"
-        android:layout_height="1dp"
+        android:layout_height="0dp"
         android:layout_below="@id/layoutTopBar"
-        android:background="@color/surface_border_subtle" />
+        android:visibility="gone" />
 
-    <!-- Main Content Containers -->
+    <!-- Full-Bleed Scrollable Tabs Behind Floating NavDock -->
     <FrameLayout
         android:id="@+id/layoutContentFrame"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_above="@id/bottomNav"
-        android:layout_below="@id/viewTopDivider"
-        android:layout_marginBottom="1dp">
+        android:layout_alignParentBottom="true"
+        android:layout_below="@id/viewTopDivider">
+
         <include
             android:id="@+id/tabCockpit"
             layout="@layout/tab_cockpit" />
@@ -192,26 +207,69 @@
             layout="@layout/tab_settings" />
     </FrameLayout>
 
-    <View
-        android:layout_width="match_parent"
-        android:layout_height="1dp"
-        android:layout_above="@id/bottomNav"
-        android:background="@color/surface_border_subtle"
-        android:tag="bottom_divider" />
-
-    <!-- Ather-Style Glove-Friendly 72dp Bottom Navigation Bar -->
-    <com.google.android.material.bottomnavigation.BottomNavigationView
-        android:id="@+id/bottomNav"
+    <!-- PennyWise-Inspired Floating Pill NavDock + Docked Squircle Action Button -->
+    <LinearLayout
+        android:id="@+id/layoutNavDock"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:minHeight="72dp"
         android:layout_alignParentBottom="true"
-        android:background="@color/surface"
-        app:elevation="0dp"
-        app:itemIconSize="24dp"
-        app:itemIconTint="@color/bottom_nav_colors"
-        app:itemTextColor="@color/bottom_nav_colors"
-        app:labelVisibilityMode="labeled"
-        app:menu="@menu/bottom_nav_menu" />
+        android:clipChildren="false"
+        android:clipToPadding="false"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="16dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="12dp">
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/cardBottomNavDock"
+            android:layout_width="0dp"
+            android:layout_height="64dp"
+            android:layout_weight="1"
+            app:cardBackgroundColor="@color/surface_elevated"
+            app:cardCornerRadius="32dp"
+            app:cardElevation="6dp"
+            app:strokeColor="@color/surface_border"
+            app:strokeWidth="1dp">
+
+            <com.google.android.material.bottomnavigation.BottomNavigationView
+                android:id="@+id/bottomNav"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@android:color/transparent"
+                app:elevation="0dp"
+                app:itemActiveIndicatorStyle="@style/Widget.Material3.BottomNavigationView.ActiveIndicator"
+                app:itemIconSize="22dp"
+                app:itemIconTint="@color/bottom_nav_colors"
+                app:itemPaddingBottom="8dp"
+                app:itemPaddingTop="8dp"
+                app:itemTextColor="@color/bottom_nav_colors"
+                app:labelVisibilityMode="labeled"
+                app:menu="@menu/bottom_nav_menu" />
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnDockAction"
+            style="@style/Widget.Material3.Button"
+            android:layout_width="60dp"
+            android:layout_height="60dp"
+            android:layout_marginStart="10dp"
+            android:contentDescription="Quick tab action"
+            android:elevation="6dp"
+            android:insetLeft="0dp"
+            android:insetTop="0dp"
+            android:insetRight="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="60dp"
+            android:minHeight="60dp"
+            android:padding="0dp"
+            app:backgroundTint="@color/wine_red"
+            app:cornerRadius="20dp"
+            app:icon="@drawable/ic_search"
+            app:iconGravity="textStart"
+            app:iconPadding="0dp"
+            app:iconSize="24dp"
+            app:iconTint="@color/on_primary" />
+    </LinearLayout>
 
 </RelativeLayout>

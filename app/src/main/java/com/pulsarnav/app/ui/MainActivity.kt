@@ -718,15 +718,20 @@ class MainActivity : AppCompatActivity() {
             )
 
             if (imeVisible) {
-                if (binding.bottomNav.visibility != View.GONE) {
-                    binding.bottomNav.visibility = View.GONE
+                if (binding.layoutNavDock.visibility != View.GONE) {
+                    binding.layoutNavDock.visibility = View.GONE
                 }
                 root.setPadding(0, 0, 0, imeInsets.bottom)
             } else {
-                if (binding.bottomNav.visibility != View.VISIBLE) {
-                    binding.bottomNav.visibility = View.VISIBLE
+                if (binding.layoutNavDock.visibility != View.VISIBLE) {
+                    binding.layoutNavDock.visibility = View.VISIBLE
                 }
-                binding.bottomNav.setPadding(sysBars.left, 0, sysBars.right, sysBars.bottom)
+                binding.layoutNavDock.setPadding(
+                    dpToPx(16) + sysBars.left,
+                    dpToPx(6),
+                    dpToPx(16) + sysBars.right,
+                    dpToPx(12) + sysBars.bottom
+                )
                 root.setPadding(0, 0, 0, 0)
             }
             insets
@@ -831,7 +836,62 @@ class MainActivity : AppCompatActivity() {
             fuelListThemeDirty = false
             updateFuelList(fuelLogManager.entries.value)
         }
+        updateDockAndHeaderForTab(targetView)
         return true
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun setupDockActionMorph() {
+        binding.btnDockAction.setOnTouchListener { view, event ->
+            val btn = view as? MaterialButton ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> btn.cornerRadius = dpToPx(12)
+                android.view.MotionEvent.ACTION_UP,
+                android.view.MotionEvent.ACTION_CANCEL -> btn.cornerRadius = dpToPx(20)
+            }
+            false
+        }
+    }
+
+    private fun updateDockAndHeaderForTab(targetView: View) {
+        when (targetView) {
+            binding.tabFuel.root -> {
+                binding.tvTopGreeting.text = "FUEL & MILEAGE"
+                binding.btnDockAction.setIconResource(R.drawable.ic_add)
+                binding.btnDockAction.contentDescription = "Log Refuel"
+                binding.btnDockAction.setOnClickListener {
+                    provideHapticFeedback()
+                    showRefuelBottomSheet()
+                }
+            }
+            binding.tabSupport.root -> {
+                binding.tvTopGreeting.text = "CARE & SERVICE"
+                binding.btnDockAction.setIconResource(R.drawable.ic_checklist)
+                binding.btnDockAction.contentDescription = "Bike Issues & Service Checklist"
+                binding.btnDockAction.setOnClickListener {
+                    provideHapticFeedback()
+                    showBikeIssuesChecklistDialog()
+                }
+            }
+            binding.tabSettings.root -> {
+                binding.tvTopGreeting.text = "GARAGE & SETUP"
+                binding.btnDockAction.setIconResource(R.drawable.ic_health_shield)
+                binding.btnDockAction.contentDescription = "Emergency SOS"
+                binding.btnDockAction.setOnClickListener {
+                    provideHapticFeedback()
+                    showEmergencyQuickActionsSheet()
+                }
+            }
+            else -> {
+                binding.tvTopGreeting.text = "RIDE COCKPIT"
+                binding.btnDockAction.setIconResource(R.drawable.ic_search)
+                binding.btnDockAction.contentDescription = "Search Destination & Route"
+                binding.btnDockAction.setOnClickListener {
+                    provideHapticFeedback()
+                    showNavigationHubBottomSheet()
+                }
+            }
+        }
     }
 
     private fun setupClusterRecalibrate() {
@@ -1244,6 +1304,18 @@ class MainActivity : AppCompatActivity() {
             provideHapticFeedback()
             showNavigationHubBottomSheet()
         }
+
+        // Expressive Shortcut Tiles (Refuel + SOS Pin; Home & Work wired below)
+        binding.tabCockpit.cardQuickFuel.setOnClickListener {
+            provideHapticFeedback()
+            showRefuelBottomSheet()
+        }
+        binding.tabCockpit.cardQuickSos.setOnClickListener {
+            provideHapticFeedback()
+            showEmergencyQuickActionsSheet()
+        }
+        setupDockActionMorph()
+        updateDockAndHeaderForTab(binding.tabCockpit.root)
 
         // Quick Nearby Fuel on Fuel Tab
         binding.tabFuel.btnFindPumps.setOnClickListener {
@@ -3327,16 +3399,15 @@ class MainActivity : AppCompatActivity() {
             window.navigationBarColor = Color.TRANSPARENT
         }
 
-        // 2. Root Canvases, ScrollViews & Dividers
+        // 2. Root Canvases, ScrollViews & Editorial Header
         binding.rootLayout.setBackgroundColor(theme.backgroundColor)
-        binding.layoutTopBar.setBackgroundColor(theme.surfaceColor)
+        binding.layoutTopBar.setBackgroundColor(theme.backgroundColor)
         binding.layoutContentFrame.setBackgroundColor(theme.backgroundColor)
         binding.tabCockpit.root.setBackgroundColor(theme.backgroundColor)
         binding.tabFuel.root.setBackgroundColor(theme.backgroundColor)
         binding.tabSupport.root.setBackgroundColor(theme.backgroundColor)
         binding.tabSettings.root.setBackgroundColor(theme.backgroundColor)
-        binding.viewTopDivider.setBackgroundColor(theme.cardBorderColor)
-        binding.rootLayout.findViewWithTag<View>("bottom_divider")?.setBackgroundColor(theme.cardBorderColor)
+        binding.tvTopGreeting.setTextColor(theme.textTertiaryColor)
         binding.tvTopBarTitle.setTextColor(theme.textPrimaryColor)
 
         // Appearance Mode Buttons
@@ -3385,14 +3456,12 @@ class MainActivity : AppCompatActivity() {
             icon.imageTintList = ColorStateList.valueOf(theme.accentColor)
         }
 
-        // 3. Content Cards across all Tabs
+        // 3. Content Cards across all Tabs (PennyWise flat tonal surfaces: hairline border dark, borderless light)
         val contentCards = listOf(
             binding.tabCockpit.cardHeroRange,
             binding.tabCockpit.cardConnection,
             binding.tabCockpit.cardTftWifiMirror,
             binding.tabCockpit.cardEmergencyHome,
-            binding.tabCockpit.cardQuickHome,
-            binding.tabCockpit.cardQuickWork,
             binding.tabFuel.cardNearbyPumps,
             binding.tabFuel.cardAddFuel,
             binding.tabFuel.cardFuelBreakdown,
@@ -3418,7 +3487,7 @@ class MainActivity : AppCompatActivity() {
         )
         for (card in contentCards) {
             card.setCardBackgroundColor(theme.cardColor)
-            card.cardElevation = if (theme.isLight) dpToPx(2).toFloat() else 0f
+            card.cardElevation = 0f
             card.strokeWidth = if (theme.isLight) 0 else dpToPx(1)
             card.strokeColor = theme.cardBorderColor
         }
@@ -3516,7 +3585,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnTopSos.strokeColor = ColorStateList.valueOf(theme.borderColor)
         binding.btnTopSos.setTextColor(theme.accentColor)
 
-        binding.tabCockpit.tvProjectedRange.setTextColor(theme.accentColor)
+        binding.tabCockpit.tvProjectedRange.setTextColor(theme.textPrimaryColor)
         binding.tabCockpit.tvDteSubtext.setTextColor(theme.accentColor)
         binding.tabCockpit.btnRecalibrateCluster.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
         binding.tabCockpit.btnRecalibrateCluster.strokeColor = ColorStateList.valueOf(theme.borderColor)
@@ -3524,10 +3593,39 @@ class MainActivity : AppCompatActivity() {
         binding.tabCockpit.progressFuelLevel.setIndicatorColor(theme.primaryColor)
         binding.tabCockpit.progressFuelLevel.trackColor = theme.cardBorderColor
 
-        binding.tabCockpit.tvQuickHomeTitle.setTextColor(theme.accentColor)
-        binding.tabCockpit.tvQuickWorkTitle.setTextColor(theme.accentColor)
-        binding.tabCockpit.cardQuickHome.strokeColor = theme.borderColor
-        binding.tabCockpit.cardQuickWork.strokeColor = theme.borderColor
+        // 4-Column PennyWise Expressive Shortcut Tiles
+        listOf(
+            binding.tabCockpit.cardQuickHome,
+            binding.tabCockpit.cardQuickWork,
+            binding.tabCockpit.cardQuickFuel,
+            binding.tabCockpit.cardQuickSos
+        ).forEach { tile ->
+            tile.setCardBackgroundColor(Color.TRANSPARENT)
+            tile.strokeWidth = 0
+            tile.cardElevation = 0f
+        }
+        binding.tabCockpit.ivShortcutBgHome.imageTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabCockpit.ivIconHome.imageTintList = ColorStateList.valueOf(theme.accentColor)
+        binding.tabCockpit.ivShortcutBgWork.imageTintList = ColorStateList.valueOf(
+            if (theme.isLight) Color.parseColor("#E8EEF7") else Color.parseColor("#141824")
+        )
+        binding.tabCockpit.ivIconWork.imageTintList = ColorStateList.valueOf(theme.textPrimaryColor)
+        binding.tabCockpit.ivShortcutBgFuel.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, R.color.status_connected_subtle)
+        )
+        binding.tabCockpit.ivIconQuickFuel.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, R.color.status_connected)
+        )
+        binding.tabCockpit.ivShortcutBgSos.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, R.color.status_scanning_subtle)
+        )
+        binding.tabCockpit.ivIconQuickSos.imageTintList = ColorStateList.valueOf(
+            ContextCompat.getColor(this, R.color.status_scanning)
+        )
+        binding.tabCockpit.tvQuickHomeTitle.setTextColor(theme.textPrimaryColor)
+        binding.tabCockpit.tvQuickWorkTitle.setTextColor(theme.textPrimaryColor)
+        binding.tabCockpit.tvQuickFuelTitle.setTextColor(theme.textPrimaryColor)
+        binding.tabCockpit.tvQuickSosTitle.setTextColor(theme.textPrimaryColor)
 
         val searchBg = android.graphics.drawable.GradientDrawable().apply {
             shape = android.graphics.drawable.GradientDrawable.RECTANGLE
@@ -3602,8 +3700,8 @@ class MainActivity : AppCompatActivity() {
         binding.tabSettings.tvClusterActionStatus.setTextColor(theme.accentColor)
 
         // Streamlined Metrics
-        binding.tabCockpit.tvHomeOdometer.setTextColor(theme.accentColor)
-        binding.tabCockpit.tvHomeMileage.setTextColor(theme.accentColor)
+        binding.tabCockpit.tvHomeOdometer.setTextColor(theme.textPrimaryColor)
+        binding.tabCockpit.tvHomeMileage.setTextColor(ContextCompat.getColor(this, R.color.status_connected))
         binding.tabSettings.tvAccountOdometer.setTextColor(theme.accentColor)
         binding.tabSettings.btnEditOdo.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
         binding.tabSettings.btnEditOdo.setTextColor(theme.accentColor)
@@ -3787,8 +3885,14 @@ class MainActivity : AppCompatActivity() {
             sw.thumbTintList = thumbTintList
         }
 
-        // Bottom Navigation Bar
-        binding.bottomNav.setBackgroundColor(theme.surfaceColor)
+        // Floating PennyWise Pill NavDock & Docked Squircle Action Button
+        val dockBg = if (theme.isLight) Color.parseColor("#FFFFFF") else Color.parseColor("#11131B")
+        binding.cardBottomNavDock.setCardBackgroundColor(dockBg)
+        binding.cardBottomNavDock.strokeWidth = if (theme.isLight) 0 else dpToPx(1)
+        binding.cardBottomNavDock.strokeColor = theme.cardBorderColor
+        binding.cardBottomNavDock.cardElevation = if (theme.isLight) dpToPx(6).toFloat() else dpToPx(4).toFloat()
+
+        binding.bottomNav.setBackgroundColor(Color.TRANSPARENT)
         binding.bottomNav.itemActiveIndicatorColor = ColorStateList.valueOf(theme.subtleColor)
         val navStates = arrayOf(
             intArrayOf(android.R.attr.state_checked),
@@ -3801,6 +3905,9 @@ class MainActivity : AppCompatActivity() {
         val navColorList = ColorStateList(navStates, navColors)
         binding.bottomNav.itemIconTintList = navColorList
         binding.bottomNav.itemTextColor = navColorList
+
+        binding.btnDockAction.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
+        binding.btnDockAction.iconTint = ColorStateList.valueOf(theme.onPrimaryColor)
 
         // Dynamic Lists (defer off-screen Fuel list inflation until tab becomes visible)
         if (binding.tabFuel.root.visibility == View.VISIBLE) {
@@ -3981,7 +4088,7 @@ class MainActivity : AppCompatActivity() {
                 message,
                 if (actionText != null) Snackbar.LENGTH_LONG else Snackbar.LENGTH_SHORT
             )
-            snackbar.anchorView = binding.bottomNav
+            snackbar.anchorView = binding.layoutNavDock
             snackbar.setBackgroundTint(
                 if (isAlert) currentTheme.cardColor
                 else currentTheme.surfaceColor

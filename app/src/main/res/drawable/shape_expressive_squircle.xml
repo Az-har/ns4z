@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="60dp"
+    android:height="60dp"
+    android:viewportWidth="60"
+    android:viewportHeight="60">
+    <!-- M3 Expressive soft squircle silhouette -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M30,3 C48,3 57,12 57,30 C57,48 48,57 30,57 C12,57 3,48 3,30 C3,12 12,3 30,3 Z" />
+</vector>

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.4.1] - 2026-12-15
+
+### Changed
+- **PennyWise-Inspired Material 3 Expressive UI Redesign**:
+  - Added a floating `64dp` pill **NavDock** (`Ride`, `Fuel`, `Care`, `Garage`) with an interactive contextual `60dp` docked squircle action button (`Search`, `+ Refuel`, `Checklist`, `SOS`) that morphs corner radius (`20dp` -> `12dp`) on press.
+  - Replaced the boxy header with an open editorial top bar (`RIDE COCKPIT` / `FUEL & MILEAGE` / `CARE & SERVICE` / `GARAGE & SETUP` + `NS4Z` + inline status pill & warnings).
+  - Rebuilt the Cockpit tab with a `52dp` command search pill, a 4-column M3 Expressive organic shortcut row (`Home`, `Work`, `Refuel`, `SOS Pin` using clover, squircle, flower, and gem vectors), a `40sp` tabular Range & ODO Hero card, `6dp` capsule progress indicators, and grouped cards (`22dp` outer / `6dp` interior seam corners) across Cockpit, Fuel, and Care tabs with flat tonal light surfaces and hairline OLED dark borders.
+
+---
+
 ## [1.4.0] - 2026-12-15
 
 ### Changed

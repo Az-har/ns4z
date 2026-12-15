@@ -68,8 +68,8 @@ object CockpitThemePalette {
     private val DARK_SURFACE = SurfacePalette(
         backgroundColor = oledHex("#000000"),
         surfaceColor = oledHex("#000000"),
-        cardColor = oledHex("#08090D"),
-        cardBorderColor = oledHex("#232632"),
+        cardColor = oledHex("#0B0C11"),
+        cardBorderColor = oledHex("#1E212D"),
         textPrimaryColor = oledHex("#FFFFFF"),
         textSecondaryColor = oledHex("#B0B4C3"),
         textTertiaryColor = oledHex("#8A8FA3")
@@ -79,7 +79,7 @@ object CockpitThemePalette {
         backgroundColor = oledHex("#000000"),
         surfaceColor = oledHex("#000000"),
         cardColor = oledHex("#000000"),
-        cardBorderColor = oledHex("#282B36"),
+        cardBorderColor = oledHex("#20232E"),
         textPrimaryColor = oledHex("#FFFFFF"),
         textSecondaryColor = oledHex("#B0B4C3"),
         textTertiaryColor = oledHex("#8A8FA3")
