@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.3.34] - 2026-12-15
+
+### Fixed
+- **GitHub Release CI (`release.yml`)**: Fixed the `Build & Release APK` workflow failure (`Validation Failed: ReleaseAsset already_exists`) when pushing `v*` tags by cleaning any case-colliding `.apk` / `.sha256` assets before uploading and letting `release.yml` publish tag releases cleanly.
+- **Navigation Baseline Verification (`19c06fb` / `v1.3.25` vs `HEAD`)**: Audited all BLE (`BajajBleManager`), Foreground Service (`BikeBleForegroundService`), Notification TBT (`GoogleMapsNotificationListener` & parser), and TFT Live Map / Wi-Fi diffs against the verified `v1.3.25` baseline, confirming all protocol bytes and TBT capture match `v1.3.25` with the `v1.3.33` GPS/Location permission and SoftAP precondition fixes active.
+
+---
+
 ## [1.3.33] - 2026-12-15
 
 ### Fixed & Improved
