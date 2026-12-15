@@ -1,12 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Monochrome white mark for status bar notifications & Quick Settings tile -->
     <path
-        android:fillColor="#0284C7"
-        android:pathData="M0,0h108v108h-108z" />
+        android:fillColor="@android:color/transparent"
+        android:pathData="M5.6,18.4 A9,9 0 1,1 18.4,18.4"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="2" />
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,20L28,78L34,84L54,72L74,84L80,78Z" />
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M12,5.5 L17,17 L12,14.5 L7,17 Z" />
 </vector>

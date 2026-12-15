@@ -63,29 +63,25 @@ class CockpitThemePaletteTest {
     }
 
     @Test
-    fun darkCockpitThemes_useTrueOledBlackCanvasWithAccessibleAccents() {
+    fun darkAndLightThemes_usePennyWiseBlueOwlPaletteWithAccessibleContrast() {
         val pureBlack = 0xFF000000.toInt()
-        val keys = listOf(
-            com.pulsarnav.app.data.AppSettings.THEME_WINE_RED,
-            com.pulsarnav.app.data.AppSettings.THEME_AMOLED,
-            com.pulsarnav.app.data.AppSettings.THEME_STEALTH,
-            com.pulsarnav.app.data.AppSettings.THEME_AMBER,
-            com.pulsarnav.app.data.AppSettings.THEME_MINT,
-            com.pulsarnav.app.data.AppSettings.THEME_BLUE,
-            com.pulsarnav.app.data.AppSettings.THEME_CUSTOM
-        )
-        for (key in keys) {
-            val theme = CockpitThemePalette.getThemeDefinition(key, isLight = false)
-            assertEquals("Expected true #000000 OLED background for $key", pureBlack, theme.backgroundColor)
-            assertEquals("Expected true #000000 OLED surface for $key", pureBlack, theme.surfaceColor)
-            val cardR = (theme.cardColor shr 16) and 0xFF
-            val cardG = (theme.cardColor shr 8) and 0xFF
-            val cardB = theme.cardColor and 0xFF
-            val accR = (theme.accentColor shr 16) and 0xFF
-            val accG = (theme.accentColor shr 8) and 0xFF
-            val accB = theme.accentColor and 0xFF
-            val contrast = CockpitThemePalette.contrastRatioRgb(accR, accG, accB, cardR, cardG, cardB)
-            assertTrue("Expected >= 4.5 WCAG AA accent contrast on OLED card for $key, got $contrast", contrast >= 4.5)
-        }
+        val darkTheme = CockpitThemePalette.getThemeDefinition("any", isLight = false)
+        assertEquals(pureBlack, darkTheme.backgroundColor)
+        assertEquals(pureBlack, darkTheme.surfaceColor)
+        assertEquals(0xFF90CAF9.toInt(), darkTheme.primaryColor)
+        assertEquals(0xFF003258.toInt(), darkTheme.onPrimaryColor)
+
+        val cardR = (darkTheme.cardColor shr 16) and 0xFF
+        val cardG = (darkTheme.cardColor shr 8) and 0xFF
+        val cardB = darkTheme.cardColor and 0xFF
+        val accR = (darkTheme.accentColor shr 16) and 0xFF
+        val accG = (darkTheme.accentColor shr 8) and 0xFF
+        val accB = darkTheme.accentColor and 0xFF
+        val darkContrast = CockpitThemePalette.contrastRatioRgb(accR, accG, accB, cardR, cardG, cardB)
+        assertTrue("Expected >= 4.5 WCAG AA accent contrast on OLED card, got $darkContrast", darkContrast >= 4.5)
+
+        val lightTheme = CockpitThemePalette.getThemeDefinition("any", isLight = true)
+        assertEquals(0xFF1565C0.toInt(), lightTheme.primaryColor)
+        assertEquals(0xFFFFFFFF.toInt(), lightTheme.onPrimaryColor)
     }
 }

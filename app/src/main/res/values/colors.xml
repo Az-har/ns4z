@@ -1,49 +1,43 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Daylight M3 Tonal Surface Palette (Light Mode) -->
-    <color name="background">#F5F6FA</color>
+    <!-- PennyWiseAI Blue Owl Main Surface Palette (Light Mode) -->
+    <color name="background">#F6F8FC</color>
     <color name="surface">#FFFFFF</color>
     <color name="surface_card">#FFFFFF</color>
-    <color name="surface_elevated">#EEF1F6</color>
-    <color name="surface_border">#E1E5EE</color>
-    <color name="surface_border_subtle">#CFD6E3</color>
+    <color name="surface_elevated">#EDF2F9</color>
+    <color name="surface_border">#DEE5F0</color>
+    <color name="surface_border_subtle">#D2DCEB</color>
 
-    <!-- Pulsar Glossy Wine Red Color System -->
-    <color name="wine_red">#9E1B32</color>
-    <color name="wine_red_light">#B31B36</color>
-    <color name="wine_red_subtle">#FDEBEF</color>
-    <color name="wine_red_border">#F3C4CE</color>
+    <!-- PennyWiseAI Blue Owl Primary Tokens -->
+    <color name="wine_red">#1565C0</color>
+    <color name="wine_red_light">#1565C0</color>
+    <color name="wine_red_subtle">#D1E4FF</color>
+    <color name="wine_red_border">#90CAF9</color>
 
-    <!-- Theme 2: Stealth Carbon Mono -->
-    <color name="stealth_primary">#475569</color>
+    <!-- Legacy Named Theme Aliases Mapped to Blue Owl -->
+    <color name="stealth_primary">#49454F</color>
+    <color name="amber_primary">#F57C00</color>
+    <color name="amber_accent">#AD3B00</color>
+    <color name="mint_primary">#286F2C</color>
+    <color name="mint_accent">#286F2C</color>
+    <color name="blue_primary">#1565C0</color>
 
-    <!-- Theme 3: Racing Amber / Cocktail Neon -->
-    <color name="amber_primary">#B45309</color>
-    <color name="amber_accent">#B45309</color>
+    <!-- Typography Hierarchy (Light Mode) -->
+    <color name="text_primary">#1C1B1F</color>
+    <color name="text_secondary">#49454F</color>
+    <color name="text_tertiary">#79747E</color>
 
-    <!-- Theme 4: Hyper Mint (Ather Electric) -->
-    <color name="mint_primary">#047857</color>
-    <color name="mint_accent">#047857</color>
+    <!-- Semantic Status Accents (PennyWiseAI Color.kt Light) -->
+    <color name="status_connected">#286F2C</color>
+    <color name="status_connected_subtle">#DFF3E0</color>
 
-    <!-- Theme 5: DTS-i Liquid Blue -->
-    <color name="blue_primary">#0284C7</color>
+    <color name="status_scanning">#AD3B00</color>
+    <color name="status_scanning_subtle">#FFE0B2</color>
 
-    <!-- Typography Hierarchy (Default / Light Mode) -->
-    <color name="text_primary">#111318</color>
-    <color name="text_secondary">#464B58</color>
-    <color name="text_tertiary">#646B7A</color>
-
-    <!-- Status Accents (Light Mode Defaults; Dark Mode in values-night) -->
-    <color name="status_connected">#16A34A</color>
-    <color name="status_connected_subtle">#DCFCE7</color>
-
-    <color name="status_scanning">#D97706</color>
-    <color name="status_scanning_subtle">#FEF3C7</color>
-
-    <color name="status_disconnected">#9E1B32</color>
-    <color name="status_disconnected_subtle">#FEE2E2</color>
+    <color name="status_disconnected">#BA1A1A</color>
+    <color name="status_disconnected_subtle">#FFDAD6</color>
 
     <!-- Material Design 3 Mapping -->
-    <color name="primary">#9E1B32</color>
+    <color name="primary">#1565C0</color>
     <color name="on_primary">#FFFFFF</color>
 </resources>

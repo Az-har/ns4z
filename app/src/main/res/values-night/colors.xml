@@ -1,30 +1,35 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- True OLED Black Surface Palette (Dark Mode Default) -->
+    <!-- PennyWiseAI Blue Owl Main AMOLED OLED Palette (Dark Mode) -->
     <color name="background">#000000</color>
     <color name="surface">#000000</color>
-    <color name="surface_card">#08090D</color>
-    <color name="surface_elevated">#101218</color>
-    <color name="surface_border">#232632</color>
-    <color name="surface_border_subtle">#161821</color>
+    <color name="surface_card">#0C0E14</color>
+    <color name="surface_elevated">#141923</color>
+    <color name="surface_border">#1E2534</color>
+    <color name="surface_border_subtle">#141822</color>
 
     <!-- Typography Hierarchy (OLED High-Contrast Dark Mode) -->
     <color name="text_primary">#FFFFFF</color>
-    <color name="text_secondary">#B0B4C3</color>
-    <color name="text_tertiary">#8A8FA3</color>
+    <color name="text_secondary">#CAC4D0</color>
+    <color name="text_tertiary">#938F99</color>
 
-    <!-- Status Accents (Tuned for Pure #000000 OLED) -->
-    <color name="status_connected">#22C55E</color>
-    <color name="status_connected_subtle">#071E12</color>
+    <!-- Semantic Status Accents (PennyWiseAI Color.kt Dark) -->
+    <color name="status_connected">#81C784</color>
+    <color name="status_connected_subtle">#102616</color>
 
-    <color name="status_scanning">#FBBF24</color>
-    <color name="status_scanning_subtle">#1F1405</color>
+    <color name="status_scanning">#FFB74D</color>
+    <color name="status_scanning_subtle">#2D1C06</color>
 
-    <color name="status_disconnected">#B81D38</color>
-    <color name="status_disconnected_subtle">#1E090E</color>
-    <color name="wine_red_light">#FF4D6D</color>
-    <color name="wine_red_subtle">#1E090E</color>
-    <color name="wine_red_border">#5E1B2A</color>
-    <color name="amber_accent">#FBBF24</color>
-    <color name="mint_accent">#34D399</color>
+    <color name="status_disconnected">#FFB4AB</color>
+    <color name="status_disconnected_subtle">#3B1210</color>
+
+    <!-- PennyWiseAI Blue Owl Dark Primary Tokens -->
+    <color name="primary">#90CAF9</color>
+    <color name="on_primary">#003258</color>
+    <color name="wine_red">#90CAF9</color>
+    <color name="wine_red_light">#90CAF9</color>
+    <color name="wine_red_subtle">#1E3A5F</color>
+    <color name="wine_red_border">#2C507A</color>
+    <color name="amber_accent">#FFB74D</color>
+    <color name="mint_accent">#81C784</color>
 </resources>

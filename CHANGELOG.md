@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.4.2] - 2026-12-15
+
+### Changed
+- **PennyWiseAI Blue Owl Main Scheme, Sleek App Icon & Bike Silhouette**:
+  - Replaced the legacy launcher icon with a Material 3 adaptive icon (`mipmap-anydpi-v26/ic_launcher.xml` & `ic_launcher_round.xml`) featuring a PennyWise Blue Owl gradient backdrop, curved tachometer arc, and sharp white twin-wing delta mark, while updating `drawable/ic_launcher.xml` as a crisp monochrome mark for notifications and Quick Settings tiles.
+  - Replaced the boxy `ic_motorcycle.xml` placeholder with a sleek sport-naked streetfighter motorcycle silhouette (`USD` forks, sculpted tank & tail cowl, exposed frame, swingarm, and clean ring wheels).
+  - Adopted PennyWiseAI's main **Blue Owl** palette across `values/colors.xml` (`#1565C0` primary, `#D1E4FF` subtle, `#F6F8FC` surface), `values-night/colors.xml` (`#000000` AMOLED background, `#0C0E14` cards, `#90CAF9` primary, `#003258` onPrimary), and `CockpitThemePalette.kt`.
+  - Removed the multi-accent **Cockpit Accent Themes** strip and **Custom RGB / Hex** picker from Settings (`tab_settings.xml` & `MainActivity.kt`), keeping Clean Dark (AMOLED) / Light appearance switching locked to the unified Blue Owl theme.
+
+---
+
 ## [1.4.1] - 2026-12-15
 
 ### Changed

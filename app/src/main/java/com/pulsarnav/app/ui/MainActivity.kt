@@ -382,8 +382,6 @@ class MainActivity : AppCompatActivity() {
     private var currentActiveTabId: Int = R.id.nav_home
     private var isRestoringTabSelection = false
     private var fuelListThemeDirty = true
-    private var isUpdatingHexText = false
-    private var pendingSeekThemeRunnable: Runnable? = null
     private val mainUiHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var renderLogJob: kotlinx.coroutines.Job? = null
     private var lastRenderedLogText: String? = null
@@ -563,8 +561,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        pendingSeekThemeRunnable?.let { mainUiHandler.removeCallbacks(it) }
-        pendingSeekThemeRunnable = null
         renderLogJob?.cancel()
         renderLogJob = null
         fullscreenTftDialog?.dismiss()
@@ -3159,228 +3155,6 @@ class MainActivity : AppCompatActivity() {
                 showFeedback("Light mode active")
             }
         }
-
-        binding.tabSettings.cardThemeWineRed.setOnClickListener {
-            provideHapticFeedback()
-            applyTheme(AppSettings.THEME_WINE_RED)
-            showFeedback("Wine Red theme active")
-        }
-        binding.tabSettings.cardThemeAmoled.setOnClickListener {
-            provideHapticFeedback()
-            applyTheme(AppSettings.THEME_AMOLED)
-            showFeedback(if (appSettings.isDarkMode) "AMOLED Pure Black active" else "Pearl Minimal active")
-        }
-        binding.tabSettings.cardThemeStealth.setOnClickListener {
-            provideHapticFeedback()
-            applyTheme(AppSettings.THEME_STEALTH)
-            showFeedback("Stealth Mono theme active")
-        }
-        binding.tabSettings.cardThemeAmber.setOnClickListener {
-            provideHapticFeedback()
-            applyTheme(AppSettings.THEME_AMBER)
-            showFeedback("Neon Amber theme active")
-        }
-        binding.tabSettings.cardThemeMint.setOnClickListener {
-            provideHapticFeedback()
-            applyTheme(AppSettings.THEME_MINT)
-            showFeedback("Hyper Mint theme active")
-        }
-        binding.tabSettings.cardThemeBlue.setOnClickListener {
-            provideHapticFeedback()
-            applyTheme(AppSettings.THEME_BLUE)
-            showFeedback("Liquid Blue theme active")
-        }
-        binding.tabSettings.cardThemeCustom.setOnClickListener {
-            provideHapticFeedback()
-            applyTheme(AppSettings.THEME_CUSTOM)
-            showFeedback("Custom RGB theme active")
-        }
-
-        // Initialize SeekBars and Custom RGB values
-        binding.tabSettings.seekRed.progress = appSettings.customAccentRed
-        binding.tabSettings.seekGreen.progress = appSettings.customAccentGreen
-        binding.tabSettings.seekBlue.progress = appSettings.customAccentBlue
-        binding.tabSettings.tvRedValue.text = appSettings.customAccentRed.toString()
-        binding.tabSettings.tvGreenValue.text = appSettings.customAccentGreen.toString()
-        binding.tabSettings.tvBlueValue.text = appSettings.customAccentBlue.toString()
-        val initialHex = String.format(Locale.US, "#%02X%02X%02X", appSettings.customAccentRed, appSettings.customAccentGreen, appSettings.customAccentBlue)
-        isUpdatingHexText = true
-        try {
-            binding.tabSettings.etCustomHex.setText(initialHex)
-        } finally {
-            isUpdatingHexText = false
-        }
-        val initialCustomColor = appSettings.getCustomAccentColor()
-        binding.tabSettings.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(initialCustomColor)
-        binding.tabSettings.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(initialCustomColor)
-
-        val commitCustomAccentTheme = { r: Int, g: Int, b: Int ->
-            appSettings.setCustomAccentRgb(r, g, b)
-            applyTheme(AppSettings.THEME_CUSTOM)
-        }
-
-        val onSeekChanged = { fromUser: Boolean, immediateApply: Boolean ->
-            val r = binding.tabSettings.seekRed.progress
-            val g = binding.tabSettings.seekGreen.progress
-            val b = binding.tabSettings.seekBlue.progress
-            binding.tabSettings.tvRedValue.text = r.toString()
-            binding.tabSettings.tvGreenValue.text = g.toString()
-            binding.tabSettings.tvBlueValue.text = b.toString()
-            val hex = String.format(Locale.US, "#%02X%02X%02X", r, g, b)
-            if (!binding.tabSettings.etCustomHex.isFocused && binding.tabSettings.etCustomHex.text.toString() != hex) {
-                isUpdatingHexText = true
-                try {
-                    binding.tabSettings.etCustomHex.setText(hex)
-                } finally {
-                    isUpdatingHexText = false
-                }
-            }
-            val color = Color.rgb(r, g, b)
-            binding.tabSettings.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(color)
-            binding.tabSettings.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(color)
-
-            if (fromUser || appSettings.appTheme == AppSettings.THEME_CUSTOM) {
-                pendingSeekThemeRunnable?.let { mainUiHandler.removeCallbacks(it) }
-                if (immediateApply) {
-                    pendingSeekThemeRunnable = null
-                    commitCustomAccentTheme(r, g, b)
-                } else {
-                    val runnable = Runnable {
-                        pendingSeekThemeRunnable = null
-                        commitCustomAccentTheme(binding.tabSettings.seekRed.progress, binding.tabSettings.seekGreen.progress, binding.tabSettings.seekBlue.progress)
-                    }
-                    pendingSeekThemeRunnable = runnable
-                    mainUiHandler.postDelayed(runnable, 90L)
-                }
-            }
-        }
-
-        val seekListener = object : android.widget.SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: android.widget.SeekBar?, progress: Int, fromUser: Boolean) {
-                if (fromUser) {
-                    onSeekChanged(true, false)
-                }
-            }
-            override fun onStartTrackingTouch(seekBar: android.widget.SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: android.widget.SeekBar?) {
-                provideHapticFeedback()
-                onSeekChanged(true, true)
-            }
-        }
-
-        binding.tabSettings.seekRed.setOnSeekBarChangeListener(seekListener)
-        binding.tabSettings.seekGreen.setOnSeekBarChangeListener(seekListener)
-        binding.tabSettings.seekBlue.setOnSeekBarChangeListener(seekListener)
-
-        // Palette presets
-        val setPreset = { r: Int, g: Int, b: Int, name: String ->
-            provideHapticFeedback()
-            binding.tabSettings.seekRed.progress = r
-            binding.tabSettings.seekGreen.progress = g
-            binding.tabSettings.seekBlue.progress = b
-            val hex = String.format(Locale.US, "#%02X%02X%02X", r, g, b)
-            isUpdatingHexText = true
-            try {
-                binding.tabSettings.etCustomHex.setText(hex)
-            } finally {
-                isUpdatingHexText = false
-            }
-            onSeekChanged(true, true)
-            showFeedback("$name applied")
-        }
-
-        binding.tabSettings.chipPresetPurple.setOnClickListener { setPreset(130, 143, 255, "Linear Purple") }
-        binding.tabSettings.chipPresetStrava.setOnClickListener { setPreset(252, 76, 2, "Strava Orange") }
-        binding.tabSettings.chipPresetCyan.setOnClickListener { setPreset(6, 182, 212, "Cyber Cyan") }
-        binding.tabSettings.chipPresetPink.setOnClickListener { setPreset(236, 72, 153, "Neon Pink") }
-        binding.tabSettings.chipPresetLime.setOnClickListener { setPreset(132, 204, 22, "Kawasaki Lime") }
-
-        // Manual Hex Input Handling
-        val parseAndApplyHex = { showFeedbackMessage: Boolean ->
-            val raw = binding.tabSettings.etCustomHex.text.toString().trim()
-            var clean = raw.removePrefix("#").trim()
-            if (clean.length == 3) {
-                clean = "${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}"
-            }
-            if (clean.length == 6) {
-                try {
-                    val color = Color.parseColor("#$clean")
-                    val r = Color.red(color)
-                    val g = Color.green(color)
-                    val b = Color.blue(color)
-                    binding.tabSettings.seekRed.progress = r
-                    binding.tabSettings.seekGreen.progress = g
-                    binding.tabSettings.seekBlue.progress = b
-                    binding.tabSettings.tvRedValue.text = r.toString()
-                    binding.tabSettings.tvGreenValue.text = g.toString()
-                    binding.tabSettings.tvBlueValue.text = b.toString()
-                    val canonicalHex = String.format(Locale.US, "#%02X%02X%02X", r, g, b)
-                    if (binding.tabSettings.etCustomHex.text.toString() != canonicalHex) {
-                        isUpdatingHexText = true
-                        try {
-                            binding.tabSettings.etCustomHex.setText(canonicalHex)
-                            binding.tabSettings.etCustomHex.setSelection(canonicalHex.length)
-                        } finally {
-                            isUpdatingHexText = false
-                        }
-                    }
-                    binding.tabSettings.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(color)
-                    binding.tabSettings.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(color)
-
-                    pendingSeekThemeRunnable?.let { mainUiHandler.removeCallbacks(it) }
-                    pendingSeekThemeRunnable = null
-                    appSettings.setCustomAccentRgb(r, g, b)
-
-                    applyTheme(AppSettings.THEME_CUSTOM)
-                    if (showFeedbackMessage) {
-                        showFeedback("Hex accent $canonicalHex active")
-                    }
-                    true
-                } catch (_: Exception) {
-                    if (showFeedbackMessage) showFeedback("Invalid hex color")
-                    false
-                }
-            } else {
-                if (showFeedbackMessage) showFeedback("Enter a 6-digit hex code (#RRGGBB)")
-                false
-            }
-        }
-
-        binding.tabSettings.etCustomHex.addTextChangedListener(object : android.text.TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-            override fun afterTextChanged(s: android.text.Editable?) {
-                if (isUpdatingHexText) return
-                if (binding.tabSettings.etCustomHex.isFocused) {
-                    val str = s?.toString()?.trim() ?: ""
-                    val clean = str.removePrefix("#").trim()
-                    if (clean.length == 6) {
-                        parseAndApplyHex(false)
-                    }
-                }
-            }
-        })
-
-        binding.tabSettings.etCustomHex.setOnEditorActionListener { v, _, _ ->
-            provideHapticFeedback()
-            val ok = parseAndApplyHex(true)
-            if (ok) {
-                val imm = getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-                imm?.hideSoftInputFromWindow(v.windowToken, 0)
-                v.clearFocus()
-            }
-            ok
-        }
-
-        binding.tabSettings.btnApplyHex.setOnClickListener {
-            provideHapticFeedback()
-            val ok = parseAndApplyHex(true)
-            if (ok) {
-                val imm = getSystemService(INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
-                imm?.hideSoftInputFromWindow(binding.tabSettings.etCustomHex.windowToken, 0)
-                binding.tabSettings.etCustomHex.clearFocus()
-            }
-        }
     }
 
     private fun applyTheme(themeKey: String) {
@@ -3482,8 +3256,7 @@ class MainActivity : AppCompatActivity() {
             binding.tabSettings.labsTftDebug.cardDebugLogConsole,
             binding.tabSettings.cardToggles,
             binding.tabSettings.cardQuickDestinations,
-            binding.tabSettings.cardAboutLegal,
-            binding.tabSettings.cardCustomRgb
+            binding.tabSettings.cardAboutLegal
         )
         for (card in contentCards) {
             card.setCardBackgroundColor(theme.cardColor)
@@ -3492,95 +3265,7 @@ class MainActivity : AppCompatActivity() {
             card.strokeColor = theme.cardBorderColor
         }
 
-        // 4. Theme Selection Cards
-        val themeCards = listOf(
-            binding.tabSettings.cardThemeWineRed to (themeKey == AppSettings.THEME_WINE_RED),
-            binding.tabSettings.cardThemeAmoled to (themeKey == AppSettings.THEME_AMOLED),
-            binding.tabSettings.cardThemeStealth to (themeKey == AppSettings.THEME_STEALTH),
-            binding.tabSettings.cardThemeAmber to (themeKey == AppSettings.THEME_AMBER),
-            binding.tabSettings.cardThemeMint to (themeKey == AppSettings.THEME_MINT),
-            binding.tabSettings.cardThemeBlue to (themeKey == AppSettings.THEME_BLUE),
-            binding.tabSettings.cardThemeCustom to (themeKey == AppSettings.THEME_CUSTOM)
-        )
-        for ((card, isSelected) in themeCards) {
-            card.setCardBackgroundColor(theme.cardColor)
-            card.strokeColor = if (isSelected) theme.accentColor else theme.cardBorderColor
-            card.strokeWidth = if (isSelected) dpToPx(2) else dpToPx(1)
-        }
-        binding.tabSettings.tvThemeAmoledTitle.text = if (theme.isLight) "Pearl Minimal" else "Pure OLED Black"
-        binding.tabSettings.viewThemeAmoledDot.backgroundTintList = null
-        binding.tabSettings.viewThemeAmoledDot.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(if (theme.isLight) Color.parseColor("#E2E8F0") else Color.parseColor("#000000"))
-            setStroke(
-                dpToPx(2),
-                if (theme.isLight) Color.parseColor("#94A3B8") else Color.parseColor("#52525B")
-            )
-        }
-
-        // Custom RGB Swatches & Highlight
-        val customColor = appSettings.getCustomAccentColor()
-        binding.tabSettings.viewCustomThemeDot.backgroundTintList = ColorStateList.valueOf(customColor)
-        binding.tabSettings.viewRgbLivePreview.backgroundTintList = ColorStateList.valueOf(customColor)
-        binding.tabSettings.etCustomHex.background = createThemedInputDrawable()
-        binding.tabSettings.etCustomHex.setTextColor(theme.textPrimaryColor)
-        binding.tabSettings.etCustomHex.setHintTextColor(theme.textTertiaryColor)
-        if (!binding.tabSettings.etCustomHex.isFocused) {
-            val hex = String.format(Locale.US, "#%02X%02X%02X", appSettings.customAccentRed, appSettings.customAccentGreen, appSettings.customAccentBlue)
-            if (binding.tabSettings.etCustomHex.text.toString() != hex) {
-                isUpdatingHexText = true
-                try {
-                    binding.tabSettings.etCustomHex.setText(hex)
-                } finally {
-                    isUpdatingHexText = false
-                }
-            }
-        }
-        binding.tabSettings.btnApplyHex.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
-        binding.tabSettings.btnApplyHex.setTextColor(theme.onPrimaryColor)
-
-        if (themeKey == AppSettings.THEME_CUSTOM) {
-            binding.tabSettings.cardCustomRgb.strokeColor = theme.accentColor
-            binding.tabSettings.cardCustomRgb.strokeWidth = dpToPx(2)
-        } else {
-            binding.tabSettings.cardCustomRgb.strokeColor = theme.cardBorderColor
-            binding.tabSettings.cardCustomRgb.strokeWidth = dpToPx(1)
-        }
-
-        // Quick Palette Chips in Custom Theme Card (adaptive for dark & light modes)
-        if (theme.isLight) {
-            binding.tabSettings.chipPresetPurple.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#EEF2FF"))
-            binding.tabSettings.chipPresetPurple.setTextColor(Color.parseColor("#4F46E5"))
-
-            binding.tabSettings.chipPresetStrava.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FFF7ED"))
-            binding.tabSettings.chipPresetStrava.setTextColor(Color.parseColor("#EA580C"))
-
-            binding.tabSettings.chipPresetCyan.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#ECFEFF"))
-            binding.tabSettings.chipPresetCyan.setTextColor(Color.parseColor("#0891B2"))
-
-            binding.tabSettings.chipPresetPink.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FDF2F8"))
-            binding.tabSettings.chipPresetPink.setTextColor(Color.parseColor("#DB2777"))
-
-            binding.tabSettings.chipPresetLime.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#F7FEE7"))
-            binding.tabSettings.chipPresetLime.setTextColor(Color.parseColor("#4D7C0F"))
-        } else {
-            binding.tabSettings.chipPresetPurple.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#242138"))
-            binding.tabSettings.chipPresetPurple.setTextColor(Color.parseColor("#828FFF"))
-
-            binding.tabSettings.chipPresetStrava.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#331A12"))
-            binding.tabSettings.chipPresetStrava.setTextColor(Color.parseColor("#FC4C02"))
-
-            binding.tabSettings.chipPresetCyan.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#122A36"))
-            binding.tabSettings.chipPresetCyan.setTextColor(Color.parseColor("#06B6D4"))
-
-            binding.tabSettings.chipPresetPink.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#361525"))
-            binding.tabSettings.chipPresetPink.setTextColor(Color.parseColor("#EC4899"))
-
-            binding.tabSettings.chipPresetLime.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#243312"))
-            binding.tabSettings.chipPresetLime.setTextColor(Color.parseColor("#84CC16"))
-        }
-
-        // 5. Cockpit Elements
+        // 4. Cockpit Elements
         binding.btnTopSos.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
         binding.btnTopSos.strokeColor = ColorStateList.valueOf(theme.borderColor)
         binding.btnTopSos.setTextColor(theme.accentColor)

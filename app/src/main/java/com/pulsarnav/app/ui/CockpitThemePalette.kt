@@ -56,72 +56,54 @@ private data class AccentSpec(
 object CockpitThemePalette {
 
     private val LIGHT_SURFACE = SurfacePalette(
-        backgroundColor = oledHex("#F5F6FA"),
+        backgroundColor = oledHex("#F6F8FC"),
         surfaceColor = oledHex("#FFFFFF"),
         cardColor = oledHex("#FFFFFF"),
-        cardBorderColor = oledHex("#E1E5EE"),
-        textPrimaryColor = oledHex("#111318"),
-        textSecondaryColor = oledHex("#464B58"),
-        textTertiaryColor = oledHex("#646B7A")
+        cardBorderColor = oledHex("#DEE5F0"),
+        textPrimaryColor = oledHex("#1C1B1F"),
+        textSecondaryColor = oledHex("#49454F"),
+        textTertiaryColor = oledHex("#79747E")
     )
 
     private val DARK_SURFACE = SurfacePalette(
         backgroundColor = oledHex("#000000"),
         surfaceColor = oledHex("#000000"),
-        cardColor = oledHex("#0B0C11"),
-        cardBorderColor = oledHex("#1E212D"),
+        cardColor = oledHex("#0C0E14"),
+        cardBorderColor = oledHex("#1E2534"),
         textPrimaryColor = oledHex("#FFFFFF"),
-        textSecondaryColor = oledHex("#B0B4C3"),
-        textTertiaryColor = oledHex("#8A8FA3")
+        textSecondaryColor = oledHex("#CAC4D0"),
+        textTertiaryColor = oledHex("#938F99")
     )
 
-    private val AMOLED_DARK_SURFACE = SurfacePalette(
-        backgroundColor = oledHex("#000000"),
-        surfaceColor = oledHex("#000000"),
-        cardColor = oledHex("#000000"),
-        cardBorderColor = oledHex("#20232E"),
-        textPrimaryColor = oledHex("#FFFFFF"),
-        textSecondaryColor = oledHex("#B0B4C3"),
-        textTertiaryColor = oledHex("#8A8FA3")
+    private val LIGHT_PENNYWISE_SPEC = AccentSpec(
+        id = "pennywise_blue_owl",
+        name = "Blue Owl",
+        primaryHex = "#1565C0",
+        onPrimary = OLED_WHITE,
+        accentHex = "#1565C0",
+        subtleHex = "#D1E4FF",
+        borderHex = "#90CAF9"
     )
 
-    private val LIGHT_SPECS = mapOf(
-        AppSettings.THEME_AMOLED to AccentSpec(AppSettings.THEME_AMOLED, "Pearl Minimal", "#0F172A", OLED_WHITE, "#0F172A", "#F1F5F9", "#CBD5E1"),
-        AppSettings.THEME_STEALTH to AccentSpec(AppSettings.THEME_STEALTH, "Stealth Platinum", "#334155", OLED_WHITE, "#334155", "#F1F5F9", "#CBD5E1"),
-        AppSettings.THEME_AMBER to AccentSpec(AppSettings.THEME_AMBER, "Neon Amber", "#D97706", OLED_WHITE, "#B45309", "#FEF3C7", "#FDE68A"),
-        AppSettings.THEME_MINT to AccentSpec(AppSettings.THEME_MINT, "Hyper Mint", "#059669", OLED_WHITE, "#047857", "#ECFDF5", "#A7F3D0"),
-        AppSettings.THEME_BLUE to AccentSpec(AppSettings.THEME_BLUE, "Liquid Blue", "#0284C7", OLED_WHITE, "#0369A1", "#F0F9FF", "#BAE6FD"),
-        AppSettings.THEME_WINE_RED to AccentSpec(AppSettings.THEME_WINE_RED, "Wine Red", "#9E1B32", OLED_WHITE, "#9E1B32", "#FDF2F4", "#F8D7DA")
-    )
-
-    private val DARK_SPECS = mapOf(
-        AppSettings.THEME_AMOLED to AccentSpec(AppSettings.THEME_AMOLED, "Pure OLED Black", "#FFFFFF", OLED_BLACK, "#FFFFFF", "#111319", "#3A3E4D"),
-        AppSettings.THEME_STEALTH to AccentSpec(AppSettings.THEME_STEALTH, "Stealth Silver", "#475569", OLED_WHITE, "#CBD5E1", "#10141E", "#334155"),
-        AppSettings.THEME_AMBER to AccentSpec(AppSettings.THEME_AMBER, "Neon Amber", "#D97706", OLED_WHITE, "#FBBF24", "#1E1305", "#6B440E"),
-        AppSettings.THEME_MINT to AccentSpec(AppSettings.THEME_MINT, "Hyper Mint", "#059669", OLED_WHITE, "#34D399", "#071E15", "#12573E"),
-        AppSettings.THEME_BLUE to AccentSpec(AppSettings.THEME_BLUE, "Liquid Blue", "#0284C7", OLED_WHITE, "#38BDF8", "#061A2B", "#154E75"),
-        AppSettings.THEME_WINE_RED to AccentSpec(AppSettings.THEME_WINE_RED, "Wine Red", "#B81D38", OLED_WHITE, "#FF4D6D", "#1E090E", "#5E1B2A")
+    private val DARK_PENNYWISE_SPEC = AccentSpec(
+        id = "pennywise_blue_owl",
+        name = "Blue Owl OLED",
+        primaryHex = "#90CAF9",
+        onPrimary = oledHex("#003258"),
+        accentHex = "#90CAF9",
+        subtleHex = "#1E3A5F",
+        borderHex = "#2C507A"
     )
 
     fun getThemeDefinition(
         themeKey: String,
         isLight: Boolean,
-        customRed: Int = 158,
-        customGreen: Int = 27,
-        customBlue: Int = 50
+        customRed: Int = 21,
+        customGreen: Int = 101,
+        customBlue: Int = 192
     ): CockpitTheme {
-        val surface = when {
-            isLight -> LIGHT_SURFACE
-            themeKey == AppSettings.THEME_AMOLED -> AMOLED_DARK_SURFACE
-            else -> DARK_SURFACE
-        }
-
-        if (themeKey == AppSettings.THEME_CUSTOM) {
-            return buildCustomTheme(surface, isLight, customRed, customGreen, customBlue)
-        }
-
-        val spec = (if (isLight) LIGHT_SPECS else DARK_SPECS)[themeKey]
-            ?: (if (isLight) LIGHT_SPECS else DARK_SPECS).getValue(AppSettings.THEME_WINE_RED)
+        val surface = if (isLight) LIGHT_SURFACE else DARK_SURFACE
+        val spec = if (isLight) LIGHT_PENNYWISE_SPEC else DARK_PENNYWISE_SPEC
 
         return CockpitTheme(
             id = spec.id,
