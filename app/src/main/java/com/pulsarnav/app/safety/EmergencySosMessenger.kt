@@ -93,7 +93,7 @@ object EmergencySosMessenger {
         accuracyMeters: Float? = null,
         odometerKm: Double? = null
     ): String {
-        val who = riderName.trim().ifBlank { "PulsarNav Rider" }
+        val who = riderName.trim().ifBlank { "NS4Z Rider" }
         val lines = mutableListOf<String>()
         lines.add("SOS ALERT! $who needs help.")
 

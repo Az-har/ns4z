@@ -477,7 +477,7 @@ class BikeBleForegroundService : Service {
         try {
             createNotificationChannel()
             val notification = buildNotification(
-                "Pulsar Navigation",
+                "NS4Z Navigation",
                 "Stopping background service"
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -546,7 +546,7 @@ class BikeBleForegroundService : Service {
                 else -> "Maintaining cluster Bluetooth & TFT Wi-Fi link"
             }
             val notification = buildNotification(
-                "Pulsar Navigation Active",
+                "NS4Z Navigation Active",
                 notifContent
             )
             val manager = getSystemService(NotificationManager::class.java)
@@ -637,7 +637,7 @@ class BikeBleForegroundService : Service {
                 // If service was already running in foreground, do NOT kill it!
                 try {
                     val manager = getSystemService(NotificationManager::class.java)
-                    manager?.notify(NOTIFICATION_ID, buildNotification("Pulsar Navigation Active", "Maintaining cluster connection"))
+                    manager?.notify(NOTIFICATION_ID, buildNotification("NS4Z Navigation Active", "Maintaining cluster connection"))
                 } catch (_: Exception) {}
                 return true
             }
@@ -682,7 +682,7 @@ class BikeBleForegroundService : Service {
     private fun createNotificationChannel() {
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "Pulsar Navigation Service",
+            "NS4Z Navigation Service",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
             description = "Keeps Bluetooth connection active with Bajaj Pulsar cluster"

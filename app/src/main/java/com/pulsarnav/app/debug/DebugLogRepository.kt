@@ -279,7 +279,7 @@ object DebugLogRepository {
     ): String {
         val sb = StringBuilder()
         val now = exportTimeFormatLocal.get()?.format(Date()) ?: ""
-        sb.appendLine("=== PulsarNav Diagnostic Log ($now) ===")
+        sb.appendLine("=== NS4Z Diagnostic Log ($now) ===")
         if (headerInfo.isNotBlank()) {
             sb.appendLine(headerInfo.trim())
         }

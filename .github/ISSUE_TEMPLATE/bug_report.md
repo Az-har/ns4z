@@ -3,7 +3,7 @@ name: Bug Report
 about: Create a report to help reproduce and fix a bug
 title: "[BUG] "
 labels: bug
-assignees: nikhilmaity00
+assignees: Az-har
 ---
 
 **Describe the bug**
@@ -21,7 +21,7 @@ A clear and concise description of what the bug is.
 **To Reproduce**
 Steps to reproduce the behavior:
 1. Turn motorcycle ignition ON
-2. Open PulsarNav and connect
+2. Open NS4Z and connect
 3. Start navigation in Google Maps
 4. See error
 
@@ -29,4 +29,4 @@ Steps to reproduce the behavior:
 What you expected to happen.
 
 **Screenshots / Logs**
-If applicable, add screenshots or `adb logcat -s PulsarNav` output to help explain the problem.
+If applicable, add screenshots or `adb logcat -s NS4Z` output to help explain the problem.

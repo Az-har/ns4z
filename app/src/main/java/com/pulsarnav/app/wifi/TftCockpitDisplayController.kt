@@ -1017,7 +1017,7 @@ class TftCockpitDisplayController(
             textPaint.typeface = normalTypeface
             textPaint.color = secondaryText
             textPaint.textSize = 15f
-            val trackArtist = media.artist.ifBlank { "Audio synced via PulsarNav" }
+            val trackArtist = media.artist.ifBlank { "Audio synced via NS4Z" }
             canvas.drawText(ellipsizeText(trackArtist, 232f, textPaint), MEDIA_CARD_LEFT + 14f, MEDIA_CARD_TOP + 70f, textPaint)
 
             if (media.durationSeconds > 0) {
@@ -1237,7 +1237,7 @@ class TftCockpitDisplayController(
                 textPaint.typeface = boldTypeface
                 textPaint.color = accentColor
                 textPaint.textSize = 13f
-                canvas.drawText("PULSARNAV COCKPIT", left + 14f, top + 26f, textPaint)
+                canvas.drawText("NS4Z COCKPIT", left + 14f, top + 26f, textPaint)
 
                 textPaint.color = primaryText
                 textPaint.textSize = 22f

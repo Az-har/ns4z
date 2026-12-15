@@ -60,7 +60,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="1dp"
-                        android:text="Az-har Edition • Active Rider"
+                        android:text="NS4Z • Az-har"
                         android:textColor="@color/text_tertiary"
                         android:textSize="11sp" />
                 </LinearLayout>
@@ -2067,7 +2067,7 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- PulsarNav Labs: Cluster HUD Mirror & Simulator -->
+        <!-- NS4Z Labs: Cluster HUD Mirror & Simulator -->
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -2560,7 +2560,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="PulsarNav Companion"
+                        android:text="NS4Z Companion"
                         android:textColor="@color/text_primary"
                         android:textSize="14sp"
                         android:textStyle="bold" />
@@ -2582,7 +2582,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:lineSpacingExtra="2dp"
-                    android:text="Custom PulsarNav build maintained by Az-har. Open-source Turn-by-Turn GPS, TFT Live Map, Fuel Telemetry &amp; Emergency SOS companion for Bajaj digital clusters."
+                    android:text="NS4Z companion built &amp; maintained by Az-har. Open-source Turn-by-Turn GPS, TFT Live Map, Fuel Telemetry &amp; Emergency SOS suite for Bajaj digital clusters."
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp" />
 
@@ -2596,7 +2596,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:lineSpacingExtra="2dp"
-                    android:text="Legal Disclaimer:\nPulsarNav is an independent project and is NOT affiliated with, authorized, sponsored, or endorsed by Bajaj Auto Limited or OTC Engineering. 'Bajaj', 'Pulsar', 'Dominar', and 'Rouser' are registered trademarks of Bajaj Auto Limited. 'Google Maps' is a registered trademark of Google LLC. All trademarks are used solely for descriptive compatibility purposes."
+                    android:text="Legal Disclaimer:\nNS4Z is an independent project and is NOT affiliated with, authorized, sponsored, or endorsed by Bajaj Auto Limited or OTC Engineering. 'Bajaj', 'Pulsar', 'Dominar', and 'Rouser' are registered trademarks of Bajaj Auto Limited. 'Google Maps' is a registered trademark of Google LLC. All trademarks are used solely for descriptive compatibility purposes."
                     android:textColor="@color/text_tertiary"
                     android:textSize="10sp" />
             </LinearLayout>

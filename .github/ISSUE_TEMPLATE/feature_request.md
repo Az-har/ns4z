@@ -1,9 +1,9 @@
 ---
 name: Feature Request
-about: Suggest an idea or enhancement for PulsarNav
+about: Suggest an idea or enhancement for NS4Z
 title: "[FEATURE] "
 labels: enhancement
-assignees: nikhilmaity00
+assignees: Az-har
 ---
 
 **Feature Description**

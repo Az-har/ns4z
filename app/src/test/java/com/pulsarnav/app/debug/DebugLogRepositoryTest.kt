@@ -138,7 +138,7 @@ class DebugLogRepositoryTest {
             DebugLogRepository.entries.value,
             headerInfo = "Device: Pixel • Model: ns400z"
         )
-        assertTrue(exported.contains("PulsarNav Diagnostic Log"))
+        assertTrue(exported.contains("NS4Z Diagnostic Log"))
         assertTrue(exported.contains("Model: ns400z"))
         assertTrue(exported.contains("[WI-FI] TCP: Hello TFT"))
     }

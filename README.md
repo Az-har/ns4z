@@ -1,8 +1,8 @@
-# PulsarNav
+# NS4Z
 
-Turn-by-turn navigation bridge and companion app for Bajaj Pulsar and Dominar motorcycles.
+Turn-by-turn navigation bridge, TFT live map companion, fuel telemetry, and SOS suite for Bajaj motorcycles.
 
-[![Download Latest APK](https://img.shields.io/github/v/release/Az-har/pulsarnav?label=Download%20APK&logo=android)](https://github.com/Az-har/pulsarnav/releases/latest)
+[![Download Latest APK](https://img.shields.io/github/v/release/Az-har/ns4z?label=Download%20APK&logo=android)](https://github.com/Az-har/ns4z/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![API](https://img.shields.io/badge/API-26%2B%20(Android%208.0%2B)-brightgreen.svg)](https://android-arsenal.com/api?level=26)
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9.22-blue.svg)](https://kotlinlang.org)
@@ -13,7 +13,7 @@ Turn-by-turn navigation bridge and companion app for Bajaj Pulsar and Dominar mo
 
 ## The "Best of Both Worlds" Architecture
 
-You don't have to choose between Google Maps' live traffic accuracy and a clean motorcycle cluster. PulsarNav seamlessly bridges both worlds:
+You don't have to choose between Google Maps' live traffic accuracy and a clean motorcycle cluster. NS4Z seamlessly bridges both worlds:
 
 ```
 [Google Maps / Waze on Your Phone]
@@ -21,7 +21,7 @@ You don't have to choose between Google Maps' live traffic accuracy and a clean 
   └── Started navigation
            │
            ▼
-[PulsarNav Interceptor (Notification Listener)]
+[NS4Z Interceptor (Notification Listener)]
   └── Grabs real-time turn maneuver, street name, distance countdown, and ETA
            │
            ├──────────────────────────────────────────────┐
@@ -39,7 +39,7 @@ You don't have to choose between Google Maps' live traffic accuracy and a clean 
 
 ## Supported Bikes
 
-PulsarNav features universal cluster auto-detection (`ClusterHardwareType`) with automatic protocol escalation and manual console overrides:
+NS4Z features universal cluster auto-detection (`ClusterHardwareType`) with automatic protocol escalation and manual console overrides:
 
 | Model | Cluster Type | BLE Turn-by-Turn | Handlebar Controls & Calls | Wi-Fi 800×480 Mirroring |
 | :--- | :--- | :---: | :---: | :---: |
@@ -124,7 +124,7 @@ PulsarNav features universal cluster auto-detection (`ClusterHardwareType`) with
 
 ## Bluetooth LE Telematics Protocol (OTC Engineering)
 
-PulsarNav communicates with the cluster via custom 128-bit OTC Engineering UUIDs:
+NS4Z communicates with the cluster via custom 128-bit OTC Engineering UUIDs:
 
 - **Service UUID**: `0010676e-6972-6565-6e69-676e4543544f`
 - **0110 TBT Navigation**: 48-byte turn-by-turn frame (`WRITE_NO_RESPONSE`)
@@ -165,8 +165,8 @@ PulsarNav communicates with the cluster via custom 128-bit OTC Engineering UUIDs
 ### Compile & Run Tests
 ```bash
 # Clone the repository
-git clone https://github.com/Az-har/pulsarnav.git
-cd pulsarnav
+git clone https://github.com/Az-har/ns4z.git
+cd ns4z
 
 # Run full compilation, unit test suites, and Android Lint
 ./gradlew compileDebugKotlin testDebugUnitTest lintDebug
@@ -192,7 +192,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md) for full
 
 ## Legal & Trademark Notice
 
-PulsarNav is an independent community open-source project and is **NOT** affiliated with, authorized, sponsored, or endorsed by Bajaj Auto Limited, OTC Engineering, Google LLC, or Waze Mobile.
+NS4Z is an independent community open-source project and is **NOT** affiliated with, authorized, sponsored, or endorsed by Bajaj Auto Limited, OTC Engineering, Google LLC, or Waze Mobile.
 
 "Bajaj", "Pulsar", "Dominar", and "Rouser" are registered trademarks of Bajaj Auto Limited. "Google Maps" and "Android" are registered trademarks of Google LLC. All trademarks and brand names are used strictly for descriptive hardware compatibility purposes under nominative fair use. Clean-room implemented with zero proprietary code or assets from OEM applications.
 

@@ -444,7 +444,7 @@ object TftTcpCodec {
      * OEM cluster firmware expects TCP [3..4] = clipped.size + 5 on CMD_PHONE_NAME.
      */
     fun buildPhoneNameResponse(name: String, maxUtf8Bytes: Int = 24): ByteArray {
-        val clipped = clipUtf8Codepoints(name.ifBlank { "PulsarNav" }, maxUtf8Bytes)
+        val clipped = clipUtf8Codepoints(name.ifBlank { "NS4Z" }, maxUtf8Bytes)
         val totalLenField = clipped.size + 5
         val out = ByteArray(5 + clipped.size)
         out[0] = TftWifiProtocol.TYPE_PHONE_RESPONSE.toByte()

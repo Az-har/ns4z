@@ -132,8 +132,8 @@
                 <data android:pathPattern=".*\\.pnav\\.json" />
             </intent-filter>
 
-            <!-- Share from Google Maps or open geo: links directly into PulsarNav Live TFT Map + BLE TBT -->
-            <intent-filter android:label="Route on PulsarNav TFT">
+            <!-- Share from Google Maps or open geo: links directly into NS4Z Live TFT Map + BLE TBT -->
+            <intent-filter android:label="Route on NS4Z TFT">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />

@@ -482,7 +482,7 @@ class MainActivity : AppCompatActivity() {
         // Show introduction / vehicle setup on first launch if not configured yet
         updateQuickNavButtons()
         updateFuelPriceUi()
-        binding.tabSettings.tvAppVersionTitle.text = "PulsarNav • Az-har Edition v${com.pulsarnav.app.BuildConfig.VERSION_NAME}"
+        binding.tabSettings.tvAppVersionTitle.text = "NS4Z • v${com.pulsarnav.app.BuildConfig.VERSION_NAME}"
 
         binding.root.post {
             if (!appSettings.isSetupCompleted) {
@@ -1236,7 +1236,7 @@ class MainActivity : AppCompatActivity() {
         binding.tabCockpit.btnActiveNavStop.setOnClickListener {
             provideHapticFeedback()
             TftNavigationMapEngine.getInstance(this).clearActiveRoute()
-            showFeedback("PulsarNav Live Map route cleared")
+            showFeedback("NS4Z Live Map route cleared")
         }
 
         // Search Bar click -> Built-in Lock-Proof TFT Route OR Google Maps
@@ -2927,11 +2927,11 @@ class MainActivity : AppCompatActivity() {
         showM3InfoBottomSheet(
             icon = "🛟",
             title = "Support & Issue Tracker",
-            subtitle = "PulsarNav • Az-har Edition diagnostics & GitHub issues",
+            subtitle = "NS4Z diagnostics & GitHub issue tracker",
             bodyText = "BLE, TFT navigation, and telemetry logs are stored locally on your phone with masked PII. You can report an issue on GitHub or open SOS / emergency services.",
             actions = listOf(
-                M3InfoActionSpec("Report Issue on GitHub (Az-har/pulsarnav)", isHighlighted = true) {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Az-har/pulsarnav/issues")))
+                M3InfoActionSpec("Report Issue on GitHub (Az-har/ns4z)", isHighlighted = true) {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Az-har/ns4z/issues")))
                 },
                 M3InfoActionSpec("Open Emergency SOS & ICE SMS") {
                     showEmergencyQuickActionsSheet()
@@ -6282,7 +6282,7 @@ class MainActivity : AppCompatActivity() {
                     filtered.size to formatted
                 }
                 val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("PulsarNav Logs", payload))
+                clipboard.setPrimaryClip(ClipData.newPlainText("NS4Z Logs", payload))
                 showFeedback("Copied $count filtered log entries")
             }
         }
@@ -6746,14 +6746,14 @@ class MainActivity : AppCompatActivity() {
     private fun shareDebugLogText() {
         val entriesSnapshot = DebugLogRepository.entries.value
         val filterSnapshot = activeDebugFilter
-        val header = "PulsarNav v${com.pulsarnav.app.BuildConfig.VERSION_NAME} • Model=${appSettings.selectedModelId} • ${bleManager.getDebugDiagnosticsSummary()}"
+        val header = "NS4Z v${com.pulsarnav.app.BuildConfig.VERSION_NAME} • Model=${appSettings.selectedModelId} • ${bleManager.getDebugDiagnosticsSummary()}"
         lifecycleScope.launch {
             try {
                 val uri = withContext(Dispatchers.IO) {
                     val filtered = DebugLogRepository.filterEntries(entriesSnapshot, filterSnapshot)
                     val payload = DebugLogRepository.formatLogsForExport(filtered, headerInfo = header)
                     val dir = File(cacheDir, "debug_logs").apply { mkdirs() }
-                    val logFile = File(dir, "pulsarnav-log.txt")
+                    val logFile = File(dir, "ns4z-log.txt")
                     logFile.writeText(payload, Charsets.UTF_8)
                     FileProvider.getUriForFile(
                         this@MainActivity,
@@ -6763,12 +6763,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "PulsarNav Diagnostic Log (${activeDebugFilter.label})")
+                    putExtra(Intent.EXTRA_SUBJECT, "NS4Z Diagnostic Log (${activeDebugFilter.label})")
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    clipData = ClipData.newRawUri("PulsarNav Diagnostic Log", uri)
+                    clipData = ClipData.newRawUri("NS4Z Diagnostic Log", uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                startActivity(Intent.createChooser(sendIntent, "Share PulsarNav Diagnostic Log"))
+                startActivity(Intent.createChooser(sendIntent, "Share NS4Z Diagnostic Log"))
             } catch (e: Exception) {
                 showFeedback("Unable to open Share sheet: ${e.message}", isAlert = true)
             }
@@ -6821,7 +6821,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val infoText = android.widget.TextView(this).apply {
-            text = "For Bajaj NS400Z / TFT clusters. Leave SSID blank to auto-use the connected PULSAR device name. If you enter your 17-char VIN, PulsarNav derives the OEM SoftAP WPA2 password automatically."
+            text = "For Bajaj NS400Z / TFT clusters. Leave SSID blank to auto-use the connected PULSAR device name. If you enter your 17-char VIN, NS4Z derives the OEM SoftAP WPA2 password automatically."
             textSize = 12f
             setTextColor(currentTheme.textSecondaryColor)
         }
@@ -7510,7 +7510,7 @@ class MainActivity : AppCompatActivity() {
             val recents = TftMapMathAndParser.parseRecentDests(appSettings.navV2RecentDestsJson)
             if (recents.isEmpty()) {
                 val emptyTv = TextView(this@MainActivity).apply {
-                    text = "No recent trips yet. Search above or tap Share → PulsarNav in Google Maps."
+                    text = "No recent trips yet. Search above or tap Share → NS4Z in Google Maps."
                     textSize = 12f
                     setTextColor(theme.textSecondaryColor)
                     setPadding(0, dpToPx(4), 0, dpToPx(8))
@@ -7635,7 +7635,7 @@ class MainActivity : AppCompatActivity() {
         sheetView.findViewById<View>(R.id.chipNavGmapPin)?.setOnClickListener {
             provideHapticFeedback()
             dialog.dismiss()
-            showFeedback("Search or drop a pin in Maps, then tap Share → PulsarNav")
+            showFeedback("Search or drop a pin in Maps, then tap Share → NS4Z")
             launchGoogleMapsForCastScreenFirst(etInput.text.toString().trim().ifBlank { null })
         }
 
@@ -7668,7 +7668,7 @@ class MainActivity : AppCompatActivity() {
             mapEngine.clearActiveRoute()
             cardPreview.visibility = View.GONE
             btnStop.visibility = View.GONE
-            showFeedback("PulsarNav Live Map route cleared")
+            showFeedback("NS4Z Live Map route cleared")
         }
 
         if (!initialInput.isNullOrBlank()) {
@@ -7708,7 +7708,7 @@ class MainActivity : AppCompatActivity() {
             append("\nIf Google Maps is in mini PiP window with NO notification in the top shade (common on ColorOS / OxygenOS / RealmeUI):\n")
             append("1. Tap \"Maps Notifs\" below and turn ON Notifications -> \"Navigation\".\n")
             append("2. Tap \"Maps Battery\" and set to Unrestricted / Allow background activity.\n")
-            append("3. Or inside Google Maps, tap Share -> PulsarNav to route directly on our 800×480 Live Map (works locked & needs zero Maps notification).")
+            append("3. Or inside Google Maps, tap Share -> NS4Z to route directly on our 800×480 Live Map (works locked & needs zero Maps notification).")
         }
 
         MaterialAlertDialogBuilder(this)

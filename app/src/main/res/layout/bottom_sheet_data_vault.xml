@@ -96,7 +96,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
-            android:text="Scan this with PulsarNav on your new phone"
+            android:text="Scan this with NS4Z on your new phone"
             android:textColor="@color/text_secondary"
             android:textSize="12sp" />
     </LinearLayout>

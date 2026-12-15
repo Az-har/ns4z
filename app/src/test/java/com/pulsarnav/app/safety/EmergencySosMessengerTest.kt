@@ -55,7 +55,7 @@ class EmergencySosMessengerTest {
             lng = 0.0
         )
 
-        assertTrue(msg.contains("SOS ALERT! PulsarNav Rider needs help."))
+        assertTrue(msg.contains("SOS ALERT! NS4Z Rider needs help."))
         assertTrue(msg.contains("Location: GPS fix unavailable right now"))
         assertFalse(msg.contains("Blood:"))
         assertFalse(msg.contains("Med:"))
