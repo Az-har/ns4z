@@ -219,7 +219,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="12.0L Tank Capacity • 2.4L Res"
+                        android:text="12.0L Tank Capacity • 3.0L Res"
                         android:textColor="@color/text_primary"
                         android:textSize="13sp"
                         android:textStyle="bold" />

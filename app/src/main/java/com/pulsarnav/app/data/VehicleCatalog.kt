@@ -227,7 +227,7 @@ object VehicleCatalog {
         series = "NS Series • 5\" Color TFT",
         engineSpec = "373.3cc DOHC 4V Liquid-Cooled (40 PS / 35 Nm)",
         tankCapacityLiters = 12.0f,
-        reserveCapacityLiters = 2.0f,
+        reserveCapacityLiters = 3.0f,
         coldTireFrontPsiSolo = 29,
         coldTireFrontPsiPillion = 29,
         coldTireRearPsiSolo = 33,

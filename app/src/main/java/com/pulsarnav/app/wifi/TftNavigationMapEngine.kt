@@ -738,18 +738,117 @@ object TftMapMathAndParser {
         }
     }
 
+    fun buildValhallaHighwayRouteUrl(
+        origin: GeoPoint,
+        dest: GeoPoint,
+        headingDeg: Float? = null
+    ): String {
+        val originObj = JSONObject().apply {
+            put("lat", origin.lat)
+            put("lon", origin.lng)
+            if (headingDeg != null && headingDeg.isFinite()) {
+                put("heading", ((headingDeg % 360f) + 360f) % 360f)
+                put("heading_tolerance", 50)
+            }
+        }
+        val destObj = JSONObject().apply {
+            put("lat", dest.lat)
+            put("lon", dest.lng)
+        }
+        val motoOptions = JSONObject().apply {
+            put("use_highways", 1.0)
+            put("use_trails", 0.0)
+            put("use_tolls", 1.0)
+            put("shortest", false)
+        }
+        val payload = JSONObject().apply {
+            put("locations", JSONArray().apply { put(originObj); put(destObj) })
+            put("costing", "motorcycle")
+            put("costing_options", JSONObject().apply { put("motorcycle", motoOptions) })
+            put("directions_options", JSONObject().apply {
+                put("units", "kilometers")
+                put("language", "en-US")
+            })
+            put("format", "osrm")
+            put("shape_format", "polyline6")
+        }.toString()
+        return "https://valhalla1.openstreetmap.de/route?json=" + URLEncoder.encode(payload, "UTF-8")
+    }
+
+    private fun scoreOsrmRouteForHighwayBias(routeObj: JSONObject, shortestDurationSec: Double): Double {
+        val totalDist = routeObj.optDouble("distance", 0.0).coerceAtLeast(1.0)
+        val totalDur = routeObj.optDouble("duration", totalDist / 10.0).coerceAtLeast(1.0)
+        if (totalDur > shortestDurationSec * 1.35 + 180.0) {
+            return -1_000_000.0 - totalDur
+        }
+        val avgSpeedKmh = (totalDist / totalDur) * 3.6
+        var arterialDist = 0.0
+        var unnamedDist = 0.0
+        var turnCount = 0
+
+        val legs = routeObj.optJSONArray("legs")
+        if (legs != null) {
+            for (l in 0 until legs.length()) {
+                val steps = legs.getJSONObject(l).optJSONArray("steps") ?: continue
+                for (s in 0 until steps.length()) {
+                    val st = steps.getJSONObject(s)
+                    val d = st.optDouble("distance", 0.0).coerceAtLeast(0.0)
+                    val name = st.optString("name", "").trim()
+                    val ref = st.optString("ref", "").trim()
+                    val mType = st.optJSONObject("maneuver")?.optString("type", "")?.lowercase(Locale.ROOT).orEmpty()
+                    if (mType == "turn" || mType == "fork" || mType == "end of road" || mType == "roundabout") {
+                        turnCount++
+                    }
+                    val combined = "$ref $name".lowercase(Locale.ROOT)
+                    if (ref.isNotBlank() || Regex("""\b(nh|sh|ah|ne|omr|ecr|highway|expressway|bypass|ring|trunk|salai|arterial|main rd|main road)\b""").containsMatchIn(combined)) {
+                        arterialDist += d
+                    } else if (name.isBlank()) {
+                        unnamedDist += d
+                    }
+                }
+            }
+        }
+        val arterialRatio = arterialDist / totalDist
+        val unnamedRatio = unnamedDist / totalDist
+        val turnsPerKm = turnCount / (totalDist / 1000.0).coerceAtLeast(0.5)
+        val etaPenalty = ((totalDur - shortestDurationSec) / 60.0) * 0.45
+        return (avgSpeedKmh * 1.1) + (arterialRatio * 35.0) - (unnamedRatio * 20.0) - (turnsPerKm * 3.5) - etaPenalty
+    }
+
     fun parseOsrmRouteResponse(
         rawJson: String,
         destinationLabel: String,
         origin: GeoPoint,
-        destination: GeoPoint
+        destination: GeoPoint,
+        preferHighways: Boolean = false
     ): ActiveRoutePlan? {
         return try {
             val root = JSONObject(rawJson)
             if (root.optString("code") != "Ok") return null
             val routes = root.optJSONArray("routes") ?: return null
             if (routes.length() == 0) return null
-            val route0 = routes.getJSONObject(0)
+
+            val chosenIdx = if (preferHighways && routes.length() > 1) {
+                var minDur = Double.MAX_VALUE
+                for (i in 0 until routes.length()) {
+                    val d = routes.getJSONObject(i).optDouble("duration", Double.MAX_VALUE)
+                    if (d < minDur) minDur = d
+                }
+                var bestIdx = 0
+                var bestScore = Double.NEGATIVE_INFINITY
+                for (i in 0 until routes.length()) {
+                    val score = scoreOsrmRouteForHighwayBias(routes.getJSONObject(i), minDur)
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestIdx = i
+                    }
+                }
+                bestIdx
+            } else {
+                0
+            }
+
+            val route0 = routes.getJSONObject(chosenIdx)
             val geometry = route0.optString("geometry")
             val polyline = decodePolyline6(geometry)
             if (polyline.size < 2) return null
@@ -2586,16 +2685,70 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     }
 
     private fun computeOsrmRoute(origin: GeoPoint, dest: GeoPoint, label: String): ActiveRoutePlan? {
+        val preferHighways = appSettings.routePreferHighways
+        val lockedHeading = if (hasHeadingLock && _uiState.value.speedKmh >= 6.0f) {
+            ((lastGpsFixBearingDeg % 360f) + 360f) % 360f
+        } else {
+            null
+        }
+
+        fun applyRoute(route: ActiveRoutePlan, sourceTag: String): ActiveRoutePlan {
+            arrivalClearJob?.cancel()
+            arrivalClearJob = null
+            activeRoutePlan = route
+            _uiState.update {
+                it.copy(
+                    routeActive = true,
+                    isLoadingRoute = false,
+                    destinationLabel = label,
+                    previewLat = null,
+                    previewLng = null,
+                    destLat = dest.lat,
+                    destLng = dest.lng,
+                    remainingDistanceText = TftMapMathAndParser.formatDistanceMeters(route.totalDistanceMeters.roundToInt()),
+                    remainingEtaText = TftMapMathAndParser.formatEtaDuration(route.totalDurationSeconds.roundToInt()),
+                    statusMessage = ""
+                )
+            }
+            DebugLogRepository.maps("LiveMap", "$sourceTag -> $label (${route.totalDistanceMeters.roundToInt()} m)")
+            onMapInvalidated?.invoke()
+            return route
+        }
+
+        // 1) When Highway/No-Small-Street bias is enabled (default), try key-free Valhalla motorcycle costing first
+        //    with use_highways=1.0 & format=osrm (polyline6).
+        if (preferHighways) {
+            val valhallaUrls = if (lockedHeading != null) {
+                listOf(
+                    TftMapMathAndParser.buildValhallaHighwayRouteUrl(origin, dest, lockedHeading),
+                    TftMapMathAndParser.buildValhallaHighwayRouteUrl(origin, dest, null)
+                )
+            } else {
+                listOf(TftMapMathAndParser.buildValhallaHighwayRouteUrl(origin, dest, null))
+            }
+            for (vUrl in valhallaUrls) {
+                val raw = CellularNetworkHttp.getText(context, vUrl, connectTimeoutMs = 4500, readTimeoutMs = 6500)
+                if (raw != null) {
+                    val route = TftMapMathAndParser.parseOsrmRouteResponse(raw, label, origin, dest, preferHighways = true)
+                    if (route != null) {
+                        return applyRoute(route, "Valhalla Highway Bias")
+                    }
+                }
+            }
+        }
+
+        // 2) OSRM fallback (requesting alternatives=3 when highway bias is ON so wide main roads beat zig-zag alleys).
         val servers = listOf(
             "https://router.project-osrm.org",
             "https://routing.openstreetmap.de/routed-car"
         )
-        val bearingParam = if (hasHeadingLock && _uiState.value.speedKmh >= 6.0f) {
-            String.format(Locale.US, "&bearings=%.0f,45;", ((lastGpsFixBearingDeg % 360f) + 360f) % 360f)
+        val bearingParam = if (lockedHeading != null) {
+            String.format(Locale.US, "&bearings=%.0f,45;", lockedHeading)
         } else {
             ""
         }
-        val paramVariants = if (bearingParam.isNotEmpty()) listOf(bearingParam, "") else listOf("")
+        val altParam = if (preferHighways) "&alternatives=3" else ""
+        val paramVariants = if (bearingParam.isNotEmpty()) listOf("$altParam$bearingParam", altParam) else listOf(altParam)
         for (server in servers) {
             for (extraParams in paramVariants) {
                 val url = String.format(
@@ -2605,27 +2758,9 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 )
                 val raw = CellularNetworkHttp.getText(context, url, connectTimeoutMs = 4500, readTimeoutMs = 6000)
                 if (raw != null) {
-                    val route = TftMapMathAndParser.parseOsrmRouteResponse(raw, label, origin, dest)
+                    val route = TftMapMathAndParser.parseOsrmRouteResponse(raw, label, origin, dest, preferHighways = preferHighways)
                     if (route != null) {
-                        arrivalClearJob?.cancel()
-                        arrivalClearJob = null
-                        activeRoutePlan = route
-                        _uiState.update {
-                            it.copy(
-                                routeActive = true,
-                                isLoadingRoute = false,
-                                destinationLabel = label,
-                                previewLat = null,
-                                previewLng = null,
-                                destLat = dest.lat,
-                                destLng = dest.lng,
-                                remainingDistanceText = TftMapMathAndParser.formatDistanceMeters(route.totalDistanceMeters.roundToInt()),
-                                remainingEtaText = TftMapMathAndParser.formatEtaDuration(route.totalDurationSeconds.roundToInt()),
-                                statusMessage = ""
-                            )
-                        }
-                        onMapInvalidated?.invoke()
-                        return route
+                        return applyRoute(route, if (preferHighways) "OSRM Highway Scored" else "OSRM Fastest")
                     }
                 }
             }

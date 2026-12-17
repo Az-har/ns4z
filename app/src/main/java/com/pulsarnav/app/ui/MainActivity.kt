@@ -1080,6 +1080,7 @@ class MainActivity : AppCompatActivity() {
         val reserveL = model.reserveCapacityLiters.toFloat().coerceIn(0.5f, tankMax)
         val quarterL = (tankMax * 0.25f)
         val halfL = (tankMax * 0.50f)
+        val threeQuarterL = (tankMax * 0.75f)
         val estMileage = fuelLogManager.stats.value.averageKmpl.takeIf { it > 0.0 } ?: 35.0
 
         val etDte = sheetView.findViewById<EditText>(R.id.etRecalibrateDte)
@@ -1090,14 +1091,16 @@ class MainActivity : AppCompatActivity() {
         val chipReserve = sheetView.findViewById<MaterialButton>(R.id.chipPresetReserve)
         val chipQuarter = sheetView.findViewById<MaterialButton>(R.id.chipPresetQuarter)
         val chipHalf = sheetView.findViewById<MaterialButton>(R.id.chipPresetHalf)
+        val chipThreeQuarter = sheetView.findViewById<MaterialButton>(R.id.chipPresetThreeQuarter)
         val chipFull = sheetView.findViewById<MaterialButton>(R.id.chipPresetFull)
         val btnSave = sheetView.findViewById<MaterialButton>(R.id.btnSaveRecalibration)
 
         tvFuelSub?.text = "Quick select from cluster fuel bars or enter liters (Total ${formatDecimal(tankMax.toDouble())}L)"
-        chipReserve?.text = "Reserve\n(${formatDecimal(reserveL.toDouble())}L)"
-        chipQuarter?.text = "1/4 Tank\n(${formatDecimal(quarterL.toDouble())}L)"
-        chipHalf?.text = "1/2 Tank\n(${formatDecimal(halfL.toDouble())}L)"
-        chipFull?.text = "Full\n(${formatDecimal(tankMax.toDouble())}L)"
+        chipReserve?.text = "Res\n${formatDecimal(reserveL.toDouble())}L"
+        chipQuarter?.text = "1/4\n${formatDecimal(quarterL.toDouble())}L"
+        chipHalf?.text = "1/2\n${formatDecimal(halfL.toDouble())}L"
+        chipThreeQuarter?.text = "3/4\n${formatDecimal(threeQuarterL.toDouble())}L"
+        chipFull?.text = "Full\n${formatDecimal(tankMax.toDouble())}L"
 
         val currentOdo = maintenanceManager.status.value.totalOdometerKm
         val currentDte = appSettings.projectedDteKm
@@ -1117,6 +1120,7 @@ class MainActivity : AppCompatActivity() {
                 chipReserve to reserveL,
                 chipQuarter to quarterL,
                 chipHalf to halfL,
+                chipThreeQuarter to threeQuarterL,
                 chipFull to tankMax
             )
             for ((chip, lit) in presets) {
@@ -1161,6 +1165,12 @@ class MainActivity : AppCompatActivity() {
             etFuel?.setText(formatDecimal(halfL.toDouble()))
             autoFillDteIfEmpty(halfL)
             updatePresetChips(halfL)
+        }
+        chipThreeQuarter?.setOnClickListener {
+            provideHapticFeedback()
+            etFuel?.setText(formatDecimal(threeQuarterL.toDouble()))
+            autoFillDteIfEmpty(threeQuarterL)
+            updatePresetChips(threeQuarterL)
         }
         chipFull?.setOnClickListener {
             provideHapticFeedback()
@@ -4678,6 +4688,8 @@ class MainActivity : AppCompatActivity() {
         val chip1 = sheetView.findViewById<MaterialButton>(R.id.chipFuelPreset1)
         val chip2 = sheetView.findViewById<MaterialButton>(R.id.chipFuelPreset2)
         val chip3 = sheetView.findViewById<MaterialButton>(R.id.chipFuelPreset3)
+        val chipHalf = sheetView.findViewById<MaterialButton>(R.id.chipFuelPresetHalf)
+        val chipThreeQuarter = sheetView.findViewById<MaterialButton>(R.id.chipFuelPresetThreeQuarter)
         val chipFull = sheetView.findViewById<MaterialButton>(R.id.chipFuelPresetFull)
 
         val tilRate = sheetView.findViewById<com.google.android.material.textfield.TextInputLayout>(R.id.tilRefuelRate)
@@ -4902,9 +4914,16 @@ class MainActivity : AppCompatActivity() {
                 updateToggleAppearance()
             }
         }
+        val halfTankL = (tankMax * 0.50).toDouble()
+        val threeQuarterTankL = (tankMax * 0.75).toDouble()
+        chipHalf?.text = "1/2 (${formatDecimal(halfTankL)}L)"
+        chipThreeQuarter?.text = "3/4 (${formatDecimal(threeQuarterTankL)}L)"
+        chipFull?.text = "Full (${formatDecimal(tankMax.toDouble())}L)"
         chip1?.setOnClickListener { applyVolumePreset(2.0, null) }
         chip2?.setOnClickListener { applyVolumePreset(5.0, null) }
         chip3?.setOnClickListener { applyVolumePreset(10.0, null) }
+        chipHalf?.setOnClickListener { applyVolumePreset(halfTankL, null) }
+        chipThreeQuarter?.setOnClickListener { applyVolumePreset(threeQuarterTankL, null) }
         chipFull?.setOnClickListener { applyVolumePreset(tankMax.toDouble(), FuelFillType.FULL_TANK) }
 
         if (isEdit && existingEntry != null) {
@@ -7444,6 +7463,35 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss()
             showFeedback("Search or drop a pin in Maps, then tap Share → NS4Z")
             launchGoogleMapsForCastScreenFirst(etInput.text.toString().trim().ifBlank { null })
+        }
+
+        val chipHighwayBias = sheetView.findViewById<MaterialCardView>(R.id.chipNavHighwayBias)
+        val tvHighwayBias = sheetView.findViewById<TextView>(R.id.tvNavHighwayBias)
+        val ivHighwayBias = sheetView.findViewById<ImageView>(R.id.ivNavHighwayBias)
+        fun refreshHighwayBiasUi() {
+            val enabled = appSettings.routePreferHighways
+            tvHighwayBias?.text = if (enabled) "Highway Bias: ON" else "Highway Bias: OFF"
+            tvHighwayBias?.setTextColor(if (enabled) theme.accentColor else theme.textSecondaryColor)
+            ivHighwayBias?.imageTintList = ColorStateList.valueOf(if (enabled) theme.accentColor else theme.textSecondaryColor)
+            chipHighwayBias?.setCardBackgroundColor(if (enabled) theme.subtleColor else theme.cardColor)
+            chipHighwayBias?.strokeColor = if (enabled) theme.accentColor else theme.cardBorderColor
+        }
+        refreshHighwayBiasUi()
+        chipHighwayBias?.setOnClickListener {
+            provideHapticFeedback()
+            val next = !appSettings.routePreferHighways
+            appSettings.routePreferHighways = next
+            refreshHighwayBiasUi()
+            val coords = verifiedDestCoords
+            if (coords != null) {
+                val lbl = verifiedDestLabel ?: etInput.text.toString().trim().ifBlank { "Destination" }
+                performStartExactTarget(
+                    com.pulsarnav.app.wifi.PlaceSuggestion(lbl, tvPreviewCoords?.text?.toString().orEmpty(), coords.first, coords.second, source = "search"),
+                    autoDismissSheet = false
+                )
+            } else {
+                showFeedback(if (next) "Highway / Main-Road bias enabled" else "Fastest route mode enabled")
+            }
         }
 
         btnStart.setOnClickListener {

@@ -197,4 +197,26 @@ class FuelEconomyCalculatorTest {
         )
         assertEquals(FuelPromptType.SYNC_STALE_OR_PARTIAL, estPrompt.type)
     }
+
+    @Test
+    fun ns400zTankProfileAndFractionCheckpointsMatch12LTankAnd3LReserve() {
+        val ns400z = com.pulsarnav.app.data.VehicleCatalog.NS400Z
+        assertEquals(12.0f, ns400z.tankCapacityLiters, 0.001f)
+        assertEquals(3.0f, ns400z.reserveCapacityLiters, 0.001f)
+        assertEquals(6.0f, ns400z.tankCapacityLiters * 0.50f, 0.001f)
+        assertEquals(9.0f, ns400z.tankCapacityLiters * 0.75f, 0.001f)
+
+        // Filling 3/4 (9.0L) from 3.0L reserve fills tank to 12.0L max (100%)
+        val afterFillFromReserve = FuelEconomyCalculator.computeFuelStateAfterRefuel(
+            currentLiters = 3.0f,
+            addedLiters = ns400z.tankCapacityLiters * 0.75,
+            fillType = FuelFillType.FROM_RESERVE,
+            tankCapacityLiters = ns400z.tankCapacityLiters,
+            reserveLiters = ns400z.reserveCapacityLiters,
+            avgKmpl = 30.0
+        )
+        assertEquals(12.0f, afterFillFromReserve.newLiters, 0.01f)
+        assertEquals(100, afterFillFromReserve.newPercent)
+        assertEquals(360, afterFillFromReserve.newDteKm)
+    }
 }

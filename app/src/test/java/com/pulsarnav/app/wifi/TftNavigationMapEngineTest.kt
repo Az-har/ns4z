@@ -818,4 +818,76 @@ class TftNavigationMapEngineTest {
         assertEquals(2, ranked.size) // nearDup within 45m merged
         assertEquals("Ozone Techno Park", ranked[0].title)
     }
+
+    @Test
+    fun buildValhallaHighwayRouteUrl_encodesMotorcycleUseHighwaysAndOsrmPolyline6() {
+        val url = TftMapMathAndParser.buildValhallaHighwayRouteUrl(
+            origin = GeoPoint(12.90, 80.22),
+            dest = GeoPoint(12.84, 80.23),
+            headingDeg = 180f
+        )
+        assertTrue(url.startsWith("https://valhalla1.openstreetmap.de/route?json="))
+        val decodedPayload = java.net.URLDecoder.decode(url.substringAfter("?json="), "UTF-8")
+        assertTrue(decodedPayload.contains("\"costing\":\"motorcycle\""))
+        assertTrue(decodedPayload.contains("\"use_highways\":1"))
+        assertTrue(decodedPayload.contains("\"use_trails\":0"))
+        assertTrue(decodedPayload.contains("\"format\":\"osrm\""))
+        assertTrue(decodedPayload.contains("\"shape_format\":\"polyline6\""))
+        assertTrue(decodedPayload.contains("\"heading\":180"))
+    }
+
+    @Test
+    fun parseOsrmRouteResponse_preferHighwaysSelectsArterialRoadOverSmallResidentialTurns() {
+        val origin = GeoPoint(12.9000, 80.2200)
+        val mid = GeoPoint(12.9050, 80.2250)
+        val dest = GeoPoint(12.9100, 80.2300)
+        val encoded = encodePolyline6(listOf(origin, mid, dest))
+
+        // Candidate 0: slightly faster by 20s, but narrow unnamed/residential streets with many turns (~24 km/h)
+        // Candidate 1: slightly longer distance, on NH48 Bypass highway with smooth high average speed (~58 km/h)
+        val osrmMultiJson = """
+            {
+              "code": "Ok",
+              "routes": [
+                {
+                  "geometry": "$encoded",
+                  "distance": 4000.0,
+                  "duration": 600.0,
+                  "legs": [{
+                    "steps": [
+                      { "distance": 500.0, "duration": 90.0, "name": "", "maneuver": { "type": "depart", "modifier": "straight", "location": [80.22, 12.90] } },
+                      { "distance": 600.0, "duration": 100.0, "name": "1st Cross Street", "maneuver": { "type": "turn", "modifier": "left", "location": [80.221, 12.902] } },
+                      { "distance": 700.0, "duration": 110.0, "name": "2nd Main Lane", "maneuver": { "type": "turn", "modifier": "right", "location": [80.222, 12.904] } },
+                      { "distance": 700.0, "duration": 110.0, "name": "", "maneuver": { "type": "turn", "modifier": "left", "location": [80.224, 12.906] } },
+                      { "distance": 1500.0, "duration": 190.0, "name": "Colony Rd", "maneuver": { "type": "turn", "modifier": "right", "location": [80.227, 12.908] } },
+                      { "distance": 0.0, "duration": 0.0, "name": "", "maneuver": { "type": "arrive", "location": [80.23, 12.91] } }
+                    ]
+                  }]
+                },
+                {
+                  "geometry": "$encoded",
+                  "distance": 5200.0,
+                  "duration": 325.0,
+                  "legs": [{
+                    "steps": [
+                      { "distance": 5200.0, "duration": 325.0, "name": "Chennai Bypass Highway", "ref": "NH48", "maneuver": { "type": "depart", "modifier": "straight", "location": [80.22, 12.90] } },
+                      { "distance": 0.0, "duration": 0.0, "name": "", "maneuver": { "type": "arrive", "location": [80.23, 12.91] } }
+                    ]
+                  }]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val defaultPick = TftMapMathAndParser.parseOsrmRouteResponse(
+            osrmMultiJson, "Dest", origin, dest, preferHighways = false
+        )!!
+        assertEquals(4000.0, defaultPick.totalDistanceMeters, 1.0)
+
+        val highwayPick = TftMapMathAndParser.parseOsrmRouteResponse(
+            osrmMultiJson, "Dest", origin, dest, preferHighways = true
+        )!!
+        assertEquals(5200.0, highwayPick.totalDistanceMeters, 1.0)
+        assertTrue(highwayPick.steps.first().streetName.contains("Bypass Highway"))
+    }
 }

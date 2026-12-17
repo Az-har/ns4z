@@ -90,6 +90,7 @@ class AppSettings(context: Context) {
         const val KEY_TFT_CAST_FORCE_LANDSCAPE = "tft_cast_force_landscape_v2"
         const val KEY_TFT_MAP_ZOOM = "tft_map_zoom"
         const val KEY_TFT_MAP_HEADING_UP = "tft_map_heading_up"
+        const val KEY_ROUTE_PREFER_HIGHWAYS = "route_prefer_highways"
         const val KEY_AUTO_WIFI_MIRROR_ENABLED = "auto_wifi_mirror_enabled"
 
         // Ordered map & display priority modes:
@@ -199,7 +200,7 @@ class AppSettings(context: Context) {
                 KEY_AUTO_PARK, KEY_RIDE_TRACKING, KEY_MEDIA_CONTROL, KEY_WHATSAPP_ALERTS,
                 KEY_MAINTENANCE_ALERTS, KEY_TELEMETRY_SYNC, KEY_TWO_WHEELER_MODE, KEY_AUTO_CONNECT,
                 KEY_DARK_MODE, KEY_IS_SETUP_COMPLETED, KEY_SKIP_CLUSTER_NAV_WHEN_HEADUNIT,
-                KEY_SMS_REJECT_ENABLED, KEY_TFT_MAP_HEADING_UP,
+                KEY_SMS_REJECT_ENABLED, KEY_TFT_MAP_HEADING_UP, KEY_ROUTE_PREFER_HIGHWAYS,
                 KEY_TFT_CAST_AUTO_OPEN_MAPS, KEY_TFT_CAST_ALIGN_LEFT_V2, KEY_TFT_CAST_FORCE_LANDSCAPE -> RestoreAction.PutBoolean(asBoolean())
                 KEY_PRIMARY_NAV_MODE, KEY_TFT_CAST_LAYOUT_V2 -> RestoreAction.PutString(value.toString())
                 else -> when (value) {
@@ -706,6 +707,12 @@ class AppSettings(context: Context) {
         get() = getSafeBoolean(KEY_TFT_MAP_HEADING_UP, true)
         set(value) {
             prefs.edit().putBoolean(KEY_TFT_MAP_HEADING_UP, value).apply()
+        }
+
+    var routePreferHighways: Boolean
+        get() = getSafeBoolean(KEY_ROUTE_PREFER_HIGHWAYS, true)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ROUTE_PREFER_HIGHWAYS, value).apply()
         }
 
     var isSmsRejectEnabled: Boolean
