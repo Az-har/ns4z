@@ -36,12 +36,16 @@ import com.pulsarnav.app.navigation.NavigationIntentLauncher
 import com.pulsarnav.app.parser.ParsedNavigationStep
 import com.pulsarnav.app.service.BikeBleForegroundService
 import com.pulsarnav.app.service.GoogleMapsNotificationListener
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -145,7 +149,30 @@ data class RouteProgressSnapshot(
     val remainingDurationSeconds: Int,
     val offRouteMeters: Double,
     val arrived: Boolean,
-    val isRerouteNeeded: Boolean = false
+    val isRerouteNeeded: Boolean = false,
+    val matchedCumMeters: Double = 0.0,
+    val matchedSegmentEndIdx: Int = 1,
+    val matchedPoint: GeoPoint? = null,
+    val segmentBearingDeg: Float? = null
+)
+
+data class RouteCutResult(
+    val endIndex: Int,
+    val cutLat: Double,
+    val cutLng: Double,
+    val normX: Double,
+    val normY: Double
+)
+
+data class FollowMotionState(
+    var lat: Double = 0.0,
+    var lng: Double = 0.0,
+    var speedMps: Float = 0f,
+    var bearingDeg: Float = 0f,
+    var corrLatDeg: Double = 0.0,
+    var corrLngDeg: Double = 0.0,
+    var fixElapsedMs: Long = 0L,
+    var hasFix: Boolean = false
 )
 
 data class TftLiveMapUiState(
@@ -154,6 +181,8 @@ data class TftLiveMapUiState(
     val lng: Double = 0.0,
     val previewLat: Double? = null,
     val previewLng: Double? = null,
+    val destLat: Double? = null,
+    val destLng: Double? = null,
     val bearingDeg: Float = 0f,
     val speedKmh: Float = 0f,
     val zoomLevel: Int = 16,
@@ -182,6 +211,12 @@ object TftMapMathAndParser {
     private const val ARRIVAL_THRESHOLD_M = 25.0
     const val OFF_ROUTE_REROUTE_THRESHOLD_M = 35.0
     private const val HEADING_ANCHOR_STEP_M = 6.0
+    private const val HEADING_ANCHOR_SLIDE_M = 18.0
+    private const val HEADING_ANCHOR_TRAIL_M = 8.0
+    private const val FOLLOW_GAIN_MOVING = 0.5
+    private const val FOLLOW_GAIN_STOPPED = 0.35
+    private const val FOLLOW_CORR_TAU_S = 0.9
+    private const val FOLLOW_FRESH_MS = 2_500L
 
     fun resolveHeadingUpdate(
         lat: Double,
@@ -199,7 +234,11 @@ object TftMapMathAndParser {
         reportedBearingDeg: Float,
         anchorLat: Double,
         anchorLng: Double,
-        anchorTimestampMs: Long
+        anchorTimestampMs: Long,
+        hasBearingAccuracy: Boolean = false,
+        bearingAccuracyDeg: Float = 0f,
+        isCoarseProvider: Boolean = false,
+        routeSegmentBearingDeg: Float? = null
     ): ResolvedHeadingUpdate {
         val hasAnchor = anchorTimestampMs > 0L
         val anchorDistM = if (hasAnchor) haversineMeters(anchorLat, anchorLng, lat, lng) else 0.0
@@ -215,17 +254,17 @@ object TftMapMathAndParser {
         }
         val stepDistM = if (hasPrevFix) haversineMeters(prevLat, prevLng, lat, lng) else 0.0
 
-        val reportedSpeedKmh = if (hasReportedSpeed && reportedSpeedMps >= 0f && reportedSpeedMps.isFinite()) {
+        val reportedSpeedKmh = if (!isCoarseProvider && hasReportedSpeed && reportedSpeedMps >= 0f && reportedSpeedMps.isFinite()) {
             (reportedSpeedMps * 3.6f).coerceIn(0f, 199f)
         } else {
             0f
         }
-        val derivedAnchorSpeedKmh = if (dtAnchorSec in 0.5f..30.0f && anchorDistM >= HEADING_ANCHOR_STEP_M) {
+        val derivedAnchorSpeedKmh = if (!isCoarseProvider && dtAnchorSec in 0.5f..30.0f && anchorDistM >= HEADING_ANCHOR_STEP_M) {
             ((anchorDistM / dtAnchorSec) * 3.6).toFloat().coerceIn(0f, 199f)
         } else {
             0f
         }
-        val derivedStepSpeedKmh = if (dtStepSec in 0.25f..15.0f && stepDistM >= 2.0) {
+        val derivedStepSpeedKmh = if (!isCoarseProvider && dtStepSec in 0.25f..15.0f && stepDistM >= 2.0) {
             ((stepDistM / dtStepSec) * 3.6).toFloat().coerceIn(0f, 199f)
         } else {
             0f
@@ -236,20 +275,30 @@ object TftMapMathAndParser {
             if (!hasReportedSpeed || reportedSpeedKmh < 0.5f) derivedStepSpeedKmh else 0f
         )
 
-        val movedFromAnchor = hasAnchor && anchorDistM >= HEADING_ANCHOR_STEP_M
-        val isMoving = speedKmh >= 3.5f || movedFromAnchor
+        val movedFromAnchor = hasAnchor && !isCoarseProvider && anchorDistM >= HEADING_ANCHOR_STEP_M
+        val isMoving = !isCoarseProvider && (speedKmh >= 3.5f || movedFromAnchor)
         val courseFromAnchor = if (movedFromAnchor) {
             bearingDegrees(anchorLat, anchorLng, lat, lng)
         } else {
             null
         }
 
+        // Keep trailing anchor 8-18m behind current GPS fix so 1Hz displacement vectors never reset to zero distance.
         val nextAnchorLat: Double
         val nextAnchorLng: Double
         val nextAnchorTs: Long
-        if (!hasAnchor || movedFromAnchor || (!isMoving && dtAnchorSec > 10.0f)) {
+        if (isCoarseProvider) {
+            nextAnchorLat = anchorLat
+            nextAnchorLng = anchorLng
+            nextAnchorTs = anchorTimestampMs
+        } else if (!hasAnchor || (!isMoving && dtAnchorSec > 10.0f)) {
             nextAnchorLat = lat
             nextAnchorLng = lng
+            nextAnchorTs = timestampMs
+        } else if (movedFromAnchor && anchorDistM >= HEADING_ANCHOR_SLIDE_M) {
+            val slideT = ((anchorDistM - HEADING_ANCHOR_TRAIL_M) / anchorDistM).coerceIn(0.2, 0.85)
+            nextAnchorLat = anchorLat + (lat - anchorLat) * slideT
+            nextAnchorLng = anchorLng + (lng - anchorLng) * slideT
             nextAnchorTs = timestampMs
         } else {
             nextAnchorLat = anchorLat
@@ -257,14 +306,21 @@ object TftMapMathAndParser {
             nextAnchorTs = anchorTimestampMs
         }
 
+        val accurateBearing = !isCoarseProvider &&
+            hasReportedBearing &&
+            reportedBearingDeg.isFinite() &&
+            (!hasBearingAccuracy || bearingAccuracyDeg <= 45f) &&
+            (reportedSpeedKmh >= 4.0f || courseFromAnchor != null)
+
         val rawTarget: Float? = if (!isMoving) {
             null
-        } else if (hasReportedBearing && reportedBearingDeg.isFinite()) {
+        } else if (accurateBearing) {
             val normReported = ((reportedBearingDeg % 360f) + 360f) % 360f
             if (normReported < 0.01f) {
-                if (courseFromAnchor != null) {
-                    val northDelta = abs(((courseFromAnchor + 540f) % 360f) - 180f)
-                    if (northDelta > 25f) courseFromAnchor else 0f
+                val fallback = courseFromAnchor ?: routeSegmentBearingDeg
+                if (fallback != null) {
+                    val northDelta = abs(((fallback + 540f) % 360f) - 180f)
+                    if (northDelta > 25f) fallback else 0f
                 } else {
                     null
                 }
@@ -272,7 +328,7 @@ object TftMapMathAndParser {
                 normReported
             }
         } else {
-            courseFromAnchor
+            courseFromAnchor ?: routeSegmentBearingDeg
         }
 
         val nextBearing: Float
@@ -298,6 +354,143 @@ object TftMapMathAndParser {
             anchorLat = nextAnchorLat,
             anchorLng = nextAnchorLng,
             anchorTimestampMs = nextAnchorTs
+        )
+    }
+
+    fun onFollowFix(
+        state: FollowMotionState,
+        lat: Double,
+        lng: Double,
+        speedMps: Float,
+        bearingDeg: Float,
+        elapsedMs: Long
+    ) {
+        if (!state.hasFix) {
+            state.lat = lat
+            state.lng = lng
+            state.corrLatDeg = 0.0
+            state.corrLngDeg = 0.0
+            state.hasFix = true
+        } else {
+            val ageMs = elapsedMs - state.fixElapsedMs
+            if (ageMs > FOLLOW_FRESH_MS || ageMs < 0L) {
+                state.lat = lat
+                state.lng = lng
+                state.corrLatDeg = 0.0
+                state.corrLngDeg = 0.0
+            } else {
+                val gain = if (speedMps > 0.5f) FOLLOW_GAIN_MOVING else FOLLOW_GAIN_STOPPED
+                val errLat = lat - state.lat
+                val errLng = lng - state.lng
+                if (haversineMeters(state.lat, state.lng, lat, lng) > 45.0) {
+                    state.lat = lat
+                    state.lng = lng
+                    state.corrLatDeg = 0.0
+                    state.corrLngDeg = 0.0
+                } else {
+                    state.corrLatDeg = errLat * gain
+                    state.corrLngDeg = errLng * gain
+                }
+            }
+        }
+        state.speedMps = speedMps.coerceIn(0f, 55f)
+        state.bearingDeg = bearingDeg
+        state.fixElapsedMs = elapsedMs
+    }
+
+    fun stepFollow(state: FollowMotionState, dtSec: Float, nowElapsedMs: Long): Pair<Double, Double> {
+        if (!state.hasFix) return 0.0 to 0.0
+        val dt = dtSec.coerceIn(0f, 0.25f).toDouble()
+        val ageMs = nowElapsedMs - state.fixElapsedMs
+        if (state.speedMps > 0.5f && ageMs in 0L..FOLLOW_FRESH_MS) {
+            val stepM = state.speedMps.toDouble() * dt
+            val rad = Math.toRadians(state.bearingDeg.toDouble())
+            val cosLat = cos(Math.toRadians(state.lat)).coerceAtLeast(0.2)
+            state.lat += (stepM * cos(rad)) / EARTH_RADIUS_M * (180.0 / Math.PI)
+            state.lng += (stepM * sin(rad)) / (EARTH_RADIUS_M * cosLat) * (180.0 / Math.PI)
+        }
+        if (dt > 0.0 && (state.corrLatDeg != 0.0 || state.corrLngDeg != 0.0)) {
+            val k = (dt / FOLLOW_CORR_TAU_S).coerceIn(0.0, 1.0)
+            state.lat += state.corrLatDeg * k
+            state.lng += state.corrLngDeg * k
+            state.corrLatDeg *= (1.0 - k)
+            state.corrLngDeg *= (1.0 - k)
+        }
+        return state.lat to state.lng
+    }
+
+    fun initialRouteBearing(polyline: List<GeoPoint>): Float? {
+        if (polyline.size < 2) return null
+        val start = polyline[0]
+        var cumDist = 0.0
+        for (i in 0 until polyline.lastIndex) {
+            val a = polyline[i]
+            val b = polyline[i + 1]
+            cumDist += haversineMeters(a.lat, a.lng, b.lat, b.lng)
+            if (cumDist >= 15.0 || i == polyline.lastIndex - 1) {
+                val span = haversineMeters(start.lat, start.lng, b.lat, b.lng)
+                if (span >= 1.0) return bearingDegrees(start.lat, start.lng, b.lat, b.lng)
+            }
+        }
+        return null
+    }
+
+    fun routeBearingAt(
+        polyline: List<GeoPoint>,
+        cumulativeMeters: DoubleArray,
+        cumMeters: Double
+    ): Float? {
+        if (polyline.size < 2 || cumulativeMeters.size < 2) return null
+        val total = cumulativeMeters.lastOrNull() ?: return null
+        val target = cumMeters.coerceIn(0.0, total)
+        var segIdx = 0
+        for (i in 0 until cumulativeMeters.lastIndex) {
+            if (cumulativeMeters[i + 1] >= target) {
+                segIdx = i
+                break
+            }
+            segIdx = i
+        }
+        for (probe in segIdx until polyline.lastIndex) {
+            val a = polyline[probe]
+            val b = polyline[probe + 1]
+            if (haversineMeters(a.lat, a.lng, b.lat, b.lng) >= 0.5) {
+                return bearingDegrees(a.lat, a.lng, b.lat, b.lng)
+            }
+        }
+        return null
+    }
+
+    fun computeRouteCut(route: ActiveRoutePlan, cumMeters: Double): RouteCutResult? {
+        val poly = route.polyline
+        val cum = route.cumulativeMeters
+        val normX = route.normMercatorX
+        val normY = route.normMercatorY
+        if (poly.size < 2 || cum.size != poly.size || normX.size != poly.size || normY.size != poly.size) {
+            return null
+        }
+        val total = cum.last()
+        val clamped = cumMeters.coerceIn(0.0, total)
+        var segIdx = 0
+        for (i in 0 until cum.lastIndex) {
+            if (cum[i + 1] >= clamped) {
+                segIdx = i
+                break
+            }
+            segIdx = i
+        }
+        val aCum = cum[segIdx]
+        val bCum = cum[segIdx + 1]
+        val segLen = (bCum - aCum).coerceAtLeast(1e-6)
+        val t = ((clamped - aCum) / segLen).coerceIn(0.0, 1.0)
+        val a = poly[segIdx]
+        val b = poly[segIdx + 1]
+        return RouteCutResult(
+            endIndex = (segIdx + 1).coerceIn(1, poly.lastIndex),
+            cutLat = a.lat + (b.lat - a.lat) * t,
+            cutLng = a.lng + (b.lng - a.lng) * t,
+            normX = normX[segIdx] + (normX[segIdx + 1] - normX[segIdx]) * t,
+            normY = normY[segIdx] + (normY[segIdx + 1] - normY[segIdx]) * t
         )
     }
 
@@ -377,7 +570,11 @@ object TftMapMathAndParser {
             ?.trimEnd(',', '.', ')', ']')
         if (urlMatch != null) {
             val lower = urlMatch.lowercase(Locale.ROOT)
-            if (lower.contains("maps.app.goo.gl") || lower.contains("goo.gl/maps")) {
+            if (lower.contains("maps.app.goo.gl") ||
+                lower.contains("goo.gl/maps") ||
+                lower.contains("g.co/kgs") ||
+                lower.contains("share.google")
+            ) {
                 val hintLabel = extractLabelAroundUrl(text, urlMatch) ?: "Shared Pin"
                 return ParsedMapTarget(label = hintLabel, urlToResolve = urlMatch)
             }
@@ -435,13 +632,18 @@ object TftMapMathAndParser {
             ?.let { safeUrlDecode(it.replace('+', ' ')).trim() }
             ?.takeIf { it.isNotBlank() }
 
-        // Exact pin coordinates inside Google Maps URL data blocks: !3d<lat>!4d<lng>
-        val bangPin = Regex("""!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)""").find(url)
+        val searchLabel = Regex("""/maps/search/([^/@?]+)""", RegexOption.IGNORE_CASE)
+            .find(url)?.groupValues?.getOrNull(1)
+            ?.let { safeUrlDecode(it.replace('+', ' ')).trim() }
+            ?.takeIf { it.isNotBlank() }
+
+        // Exact pin coordinates inside Google Maps URL data blocks: last !3d<lat>!4d<lng> is destination on routes/places.
+        val bangPin = Regex("""!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)""").findAll(url).lastOrNull()
         if (bangPin != null) {
             val la = bangPin.groupValues[1].toDoubleOrNull()
             val ln = bangPin.groupValues[2].toDoubleOrNull()
             if (la != null && ln != null && NavigationIntentLauncher.hasValidCoordinates(la, ln)) {
-                return ParsedMapTarget(label = placeLabel ?: "Destination", lat = la, lng = ln)
+                return ParsedMapTarget(label = placeLabel ?: searchLabel ?: "Destination", lat = la, lng = ln)
             }
         }
 
@@ -452,7 +654,7 @@ object TftMapMathAndParser {
             ?: extractQueryParam(queryString, "query")
         if (!qValue.isNullOrBlank()) {
             parseLatLngPair(qValue)?.let { (la, ln) ->
-                return ParsedMapTarget(label = placeLabel ?: "Destination", lat = la, lng = ln)
+                return ParsedMapTarget(label = placeLabel ?: searchLabel ?: "Destination", lat = la, lng = ln)
             }
         }
 
@@ -474,7 +676,11 @@ object TftMapMathAndParser {
             }
         }
 
-        // Viewport center @lat,lng
+        if (!searchLabel.isNullOrBlank()) {
+            return ParsedMapTarget(label = searchLabel.take(48), query = searchLabel)
+        }
+
+        // Viewport center @lat,lng (only fallback when no explicit search/dir target exists)
         val atCoords = Regex("""@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)""").find(url)
         if (atCoords != null) {
             val la = atCoords.groupValues[1].toDoubleOrNull()
@@ -644,35 +850,61 @@ object TftMapMathAndParser {
         lat: Double,
         lng: Double,
         speedMps: Float,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        anchorCumMeters: Double? = null
     ): RouteProgressSnapshot {
         val poly = route.polyline
-        var bestSegDistM = Double.MAX_VALUE
-        var bestCumDistM = 0.0
-
         val cosLat = cos(Math.toRadians(lat)).coerceAtLeast(0.2)
-        for (i in 0 until poly.lastIndex) {
-            val a = poly[i]
-            val b = poly[i + 1]
-            val dxAB = (b.lng - a.lng) * cosLat
-            val dyAB = b.lat - a.lat
-            val lenSq = dxAB * dxAB + dyAB * dyAB
-            val t = if (lenSq > 1e-12) {
-                val dxAP = (lng - a.lng) * cosLat
-                val dyAP = lat - a.lat
-                ((dxAP * dxAB + dyAP * dyAB) / lenSq).coerceIn(0.0, 1.0)
-            } else {
-                0.0
+
+        fun scanSegments(minCum: Double, maxCum: Double): QuadMatch {
+            var bestD = Double.MAX_VALUE
+            var bestCum = 0.0
+            var bestIdx = 0
+            var bestLat = poly.firstOrNull()?.lat ?: lat
+            var bestLng = poly.firstOrNull()?.lng ?: lng
+            for (i in 0 until poly.lastIndex) {
+                val segEndCum = route.cumulativeMeters[i + 1]
+                val segStartCum = route.cumulativeMeters[i]
+                if (segEndCum < minCum || segStartCum > maxCum) continue
+                val a = poly[i]
+                val b = poly[i + 1]
+                val dxAB = (b.lng - a.lng) * cosLat
+                val dyAB = b.lat - a.lat
+                val lenSq = dxAB * dxAB + dyAB * dyAB
+                val t = if (lenSq > 1e-12) {
+                    val dxAP = (lng - a.lng) * cosLat
+                    val dyAP = lat - a.lat
+                    ((dxAP * dxAB + dyAP * dyAB) / lenSq).coerceIn(0.0, 1.0)
+                } else {
+                    0.0
+                }
+                val projLat = a.lat + t * (b.lat - a.lat)
+                val projLng = a.lng + t * (b.lng - a.lng)
+                val d = haversineMeters(lat, lng, projLat, projLng)
+                if (d < bestD) {
+                    bestD = d
+                    bestIdx = i
+                    bestLat = projLat
+                    bestLng = projLng
+                    bestCum = segStartCum + t * (segEndCum - segStartCum)
+                }
             }
-            val projLat = a.lat + t * (b.lat - a.lat)
-            val projLng = a.lng + t * (b.lng - a.lng)
-            val d = haversineMeters(lat, lng, projLat, projLng)
-            if (d < bestSegDistM) {
-                bestSegDistM = d
-                val segLen = route.cumulativeMeters[i + 1] - route.cumulativeMeters[i]
-                bestCumDistM = route.cumulativeMeters[i] + t * segLen
-            }
+            return QuadMatch(bestD, bestCum, bestIdx, bestLat, bestLng)
         }
+
+        // Vela anchored projection: prefer segments near previous progress first so crossings/loops don't snap backwards.
+        val localMatch = if (anchorCumMeters != null) {
+            scanSegments(anchorCumMeters - 180.0, anchorCumMeters + 600.0)
+        } else null
+        val match = if (localMatch != null && localMatch.distM <= OFF_ROUTE_REROUTE_THRESHOLD_M) {
+            localMatch
+        } else {
+            val full = scanSegments(-1.0, Double.MAX_VALUE)
+            if (localMatch != null && localMatch.distM <= full.distM + 4.0) localMatch else full
+        }
+
+        val bestSegDistM = match.distM
+        val bestCumDistM = match.cumM
 
         val totalPolyLen = route.cumulativeMeters.lastOrNull() ?: route.totalDistanceMeters
         val distToDestM = max(
@@ -741,14 +973,7 @@ object TftMapMathAndParser {
         )
 
         val isOffRoute = bestSegDistM > OFF_ROUTE_REROUTE_THRESHOLD_M
-        val distToUpcomingStepM = upcomingStep.startLocation.let { st ->
-            haversineMeters(lat, lng, st.lat, st.lng)
-        }
-        val isOvershootTurn = speedMps >= 1.5f && bestSegDistM > 22.0 &&
-            distToNextTurn in 1..80 &&
-            distToUpcomingStepM > 28.0
-
-        val isRerouteNeeded = !arrived && (isOffRoute || isOvershootTurn)
+        val isRerouteNeeded = !arrived && isOffRoute
 
         return RouteProgressSnapshot(
             nextStep = parsed,
@@ -758,9 +983,21 @@ object TftMapMathAndParser {
             remainingDurationSeconds = liveRemainingSec,
             offRouteMeters = bestSegDistM,
             arrived = arrived,
-            isRerouteNeeded = isRerouteNeeded
+            isRerouteNeeded = isRerouteNeeded,
+            matchedCumMeters = bestCumDistM,
+            matchedSegmentEndIdx = (match.segIdx + 1).coerceIn(1, max(1, poly.lastIndex)),
+            matchedPoint = GeoPoint(match.projLat, match.projLng),
+            segmentBearingDeg = routeBearingAt(poly, route.cumulativeMeters, bestCumDistM)
         )
     }
+
+    private data class QuadMatch(
+        val distM: Double,
+        val cumM: Double,
+        val segIdx: Int,
+        val projLat: Double,
+        val projLng: Double
+    )
 
     fun formatDistanceMeters(meters: Int): String {
         return when {
@@ -921,6 +1158,139 @@ object TftMapMathAndParser {
         } catch (_: Exception) {
         }
         return out
+    }
+
+    private fun tokenizeForMatch(text: String): List<String> =
+        text.lowercase(Locale.ROOT)
+            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .split(Regex("""\s+"""))
+            .filter { it.length >= 2 }
+
+    private fun squashRepeats(token: String): String =
+        token.replace(Regex("""([a-z])\1+"""), "$1")
+
+    private fun editDistance(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var prev = IntArray(b.length + 1) { it }
+        var cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            val tmp = prev; prev = cur; cur = tmp
+        }
+        return prev[b.length]
+    }
+
+    fun buildSearchQueryVariants(rawQuery: String): List<String> {
+        val cleaned = rawQuery.trim().replace(Regex("""\s+"""), " ")
+        if (cleaned.length < 3) return emptyList()
+        val variants = LinkedHashSet<String>()
+        variants.add(cleaned)
+
+        // Common glued/transliterated tech-park / Indian locality typos (e.g. techopark -> techno park, navallur -> navalur).
+        val expanded = cleaned
+            .replace(Regex("""(?i)\btechopark\b"""), "techno park")
+            .replace(Regex("""(?i)\btechnopark\b"""), "techno park")
+            .replace(Regex("""(?i)\bteckpark\b"""), "tech park")
+            .replace(Regex("""(?i)\bnallur\b"""), "navalur")
+            .replace(Regex("""(?i)ll"""), "l")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (expanded.isNotBlank()) variants.add(expanded)
+
+        val squashed = cleaned.split(' ').joinToString(" ") { w ->
+            if (w.length >= 5) squashRepeats(w.lowercase(Locale.ROOT)) else w
+        }.trim()
+        if (squashed.isNotBlank()) variants.add(squashed)
+
+        val tokens = cleaned.split(' ').filter { it.isNotBlank() }
+        if (tokens.size >= 3) {
+            variants.add((tokens.take(2)).joinToString(" "))
+            variants.add("${tokens.first()} ${squashRepeats(tokens.last().lowercase(Locale.ROOT))}")
+        }
+        return variants.toList()
+    }
+
+    fun rankAndMergePlaces(
+        candidates: List<PlaceSuggestion>,
+        query: String,
+        originLat: Double? = null,
+        originLng: Double? = null,
+        maxResults: Int = 8
+    ): List<PlaceSuggestion> {
+        if (candidates.isEmpty()) return emptyList()
+        val qTokens = tokenizeForMatch(query)
+        val qSquashed = qTokens.map(::squashRepeats)
+
+        fun scoreCandidate(item: PlaceSuggestion): Double {
+            val hayTokens = tokenizeForMatch("${item.title} ${item.subtitle}")
+            val titleTokens = tokenizeForMatch(item.title)
+            val titleLower = item.title.lowercase(Locale.ROOT)
+
+            var matched = 0.0
+            for (i in qTokens.indices) {
+                val qt = qTokens[i]
+                val qs = qSquashed[i]
+                val hitTitle = titleTokens.any { tt ->
+                    val ts = squashRepeats(tt)
+                    tt == qt || tt.startsWith(qt) || ts == qs ||
+                        (qt.length >= 4 && editDistance(ts, qs) <= 1)
+                }
+                val hitAny = hitTitle || hayTokens.any { ht ->
+                    val hs = squashRepeats(ht)
+                    ht == qt || ht.startsWith(qt) || hs == qs ||
+                        (qt.length >= 4 && editDistance(hs, qs) <= 1)
+                }
+                if (hitTitle) matched += 1.25 else if (hitAny) matched += 0.9
+            }
+            val tokenCoverage = if (qTokens.isNotEmpty()) matched / qTokens.size else 0.0
+            val prefixBonus = if (qTokens.firstOrNull()?.let { titleLower.startsWith(it) } == true) 0.35 else 0.0
+
+            val distM = item.distanceMeters ?: if (originLat != null && originLng != null &&
+                NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)
+            ) {
+                haversineMeters(originLat, originLng, item.lat, item.lng)
+            } else null
+
+            // Vela SuggestNearFirst + OpenSearchMerge heuristic: near <= 80 km strongly preferred when tokens match.
+            val distPenalty = if (distM != null) kotlin.math.ln(1.0 + distM / 1000.0) * 0.14 else 0.0
+            val nearTierBonus = if (distM != null && distM <= 80_000.0) 0.45 else 0.0
+            return (tokenCoverage * 2.0) + prefixBonus + nearTierBonus - distPenalty
+        }
+
+        val withDist = candidates.map { item ->
+            val d = item.distanceMeters ?: if (originLat != null && originLng != null &&
+                NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)
+            ) {
+                haversineMeters(originLat, originLng, item.lat, item.lng)
+            } else null
+            if (d == item.distanceMeters) item else item.copy(distanceMeters = d)
+        }
+
+        val ranked = withDist.sortedByDescending { scoreCandidate(it) }
+        val merged = ArrayList<PlaceSuggestion>(maxResults)
+        for (item in ranked) {
+            val itemTokens = tokenizeForMatch(item.title).toSet()
+            val duplicate = merged.any { existing ->
+                val d = haversineMeters(existing.lat, existing.lng, item.lat, item.lng)
+                if (d < 45.0) return@any true
+                if (d < 120.0) {
+                    val existingTokens = tokenizeForMatch(existing.title).toSet()
+                    existing.title.equals(item.title, ignoreCase = true) ||
+                        existingTokens.intersect(itemTokens).isNotEmpty()
+                } else false
+            }
+            if (!duplicate) {
+                merged.add(item)
+                if (merged.size >= maxResults) break
+            }
+        }
+        return merged
     }
 
     private fun extractLabelAroundUrl(fullText: String, url: String): String? {
@@ -1197,6 +1567,12 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     @Volatile
     private var lastRerouteAttemptMs = 0L
     @Volatile
+    private var activeRerouteJob: Job? = null
+    @Volatile
+    private var offRouteStrikeCount = 0
+    @Volatile
+    private var lastNominatimCallMs = 0L
+    @Volatile
     private var ownsBleTbtStream = false
     @Volatile
     private var gpsListening = false
@@ -1299,6 +1675,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     }
 
     @Volatile private var lastGpsFixTimestampMs = 0L
+    @Volatile private var lastTrueGpsFixElapsedMs = 0L
     @Volatile private var lastGpsFixLat = 0.0
     @Volatile private var lastGpsFixLng = 0.0
     @Volatile private var lastGpsFixSpeedMps = 0f
@@ -1307,6 +1684,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     @Volatile private var headingAnchorLat = 0.0
     @Volatile private var headingAnchorLng = 0.0
     @Volatile private var headingAnchorTimestampMs = 0L
+    private val followState = FollowMotionState()
+    @Volatile private var lastFollowStepElapsedMs = 0L
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -1429,7 +1808,34 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
 
     private fun onNewLocation(loc: Location, isSeeded: Boolean = false) {
         val nowElapsedMs = SystemClock.elapsedRealtime()
+        val provider = loc.provider ?: ""
+        val isNetworkProvider = provider == LocationManager.NETWORK_PROVIDER
+        val isFusedProvider = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && provider == LocationManager.FUSED_PROVIDER
+        val isGpsProvider = provider == LocationManager.GPS_PROVIDER
+
+        if (!isSeeded) {
+            if (isNetworkProvider &&
+                ((nowElapsedMs - lastTrueGpsFixElapsedMs) < 8_000L || (loc.hasAccuracy() && loc.accuracy > 55f))
+            ) {
+                return
+            }
+            if (isFusedProvider &&
+                ((nowElapsedMs - lastTrueGpsFixElapsedMs) < 3_500L || (loc.hasAccuracy() && loc.accuracy > 45f))
+            ) {
+                return
+            }
+            if (isGpsProvider) {
+                lastTrueGpsFixElapsedMs = nowElapsedMs
+            }
+        }
+
         val prevSnapshot = _uiState.value
+        val activeRouteSegBearing = activeRoutePlan?.let { r ->
+            lastRouteSnapshot?.segmentBearingDeg ?: TftMapMathAndParser.initialRouteBearing(r.polyline)
+        }
+        val hasBrgAcc = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && loc.hasBearingAccuracy()
+        val brgAccDeg = if (hasBrgAcc) loc.bearingAccuracyDegrees else 0f
+
         val headingUpdate = if (isSeeded) {
             headingAnchorLat = loc.latitude
             headingAnchorLng = loc.longitude
@@ -1460,7 +1866,11 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 reportedBearingDeg = if (loc.hasBearing()) loc.bearing else 0f,
                 anchorLat = headingAnchorLat,
                 anchorLng = headingAnchorLng,
-                anchorTimestampMs = headingAnchorTimestampMs
+                anchorTimestampMs = headingAnchorTimestampMs,
+                hasBearingAccuracy = hasBrgAcc,
+                bearingAccuracyDeg = brgAccDeg,
+                isCoarseProvider = isNetworkProvider,
+                routeSegmentBearingDeg = activeRouteSegBearing
             ).also { res ->
                 hasHeadingLock = res.hasHeadingLock
                 headingAnchorLat = res.anchorLat
@@ -1469,6 +1879,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             }
         }
         val speedKmh = headingUpdate.speedKmh
+        val effectiveSpeedMps = if (isSeeded) 0f else speedKmh / 3.6f
         _uiState.update { prev ->
             prev.copy(
                 hasGpsFix = true,
@@ -1484,8 +1895,22 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         lastGpsFixTimestampMs = nowElapsedMs
         lastGpsFixLat = loc.latitude
         lastGpsFixLng = loc.longitude
-        lastGpsFixSpeedMps = if (isSeeded) 0f else speedKmh / 3.6f
+        lastGpsFixSpeedMps = effectiveSpeedMps
         lastGpsFixBearingDeg = headingUpdate.bearingDeg
+        if (!isNetworkProvider) {
+            synchronized(followState) {
+                TftMapMathAndParser.onFollowFix(
+                    state = followState,
+                    lat = loc.latitude,
+                    lng = loc.longitude,
+                    speedMps = effectiveSpeedMps,
+                    bearingDeg = headingUpdate.bearingDeg,
+                    elapsedMs = nowElapsedMs
+                )
+                lastFollowStepElapsedMs = nowElapsedMs
+            }
+        }
+
         DebugLogRepository.logRateLimited(
             key = "livemap_gps_fix",
             minIntervalMs = 15_000L,
@@ -1493,11 +1918,12 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             tag = "LiveMap",
             summary = String.format(
                 Locale.US,
-                "Fix(%s): %.1f km/h • brg=%.0f° • hasBrg=%s • acc=%.0fm",
+                "Fix(%s): %.1f km/h • brg=%.0f° • hasBrg=%s • brgAcc=%.0f° • acc=%.0fm",
                 loc.provider ?: "?",
                 speedKmh,
                 lastGpsFixBearingDeg,
                 loc.hasBearing(),
+                brgAccDeg,
                 if (loc.hasAccuracy()) loc.accuracy else -1f
             )
         )
@@ -1528,7 +1954,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 route = route,
                 lat = loc.latitude,
                 lng = loc.longitude,
-                speedMps = if (loc.hasSpeed()) loc.speed else 0f
+                speedMps = effectiveSpeedMps,
+                anchorCumMeters = lastRouteSnapshot?.matchedCumMeters
             )
             lastRouteSnapshot = snap
             _uiState.update {
@@ -1541,30 +1968,47 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             }
             pushInternalTbtIfPreferred(snap.nextStep)
             if (snap.arrived) {
+                offRouteStrikeCount = 0
                 activeRoutePlan = null
                 scheduleArrivalClear()
-            } else if (snap.offRouteMeters > TftMapMathAndParser.OFF_ROUTE_REROUTE_THRESHOLD_M || snap.isRerouteNeeded) {
+            } else if (!snap.isRerouteNeeded) {
+                offRouteStrikeCount = 0
+            } else if (!isNetworkProvider && !isSeeded) {
+                offRouteStrikeCount++
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastRerouteAttemptMs > REROUTE_COOLDOWN_MS) {
+                val confirmedOffRoute = offRouteStrikeCount >= 2 || snap.offRouteMeters > 65.0
+                if (confirmedOffRoute &&
+                    activeRerouteJob?.isActive != true &&
+                    now - lastRerouteAttemptMs > REROUTE_COOLDOWN_MS
+                ) {
                     lastRerouteAttemptMs = now
+                    offRouteStrikeCount = 0
                     _uiState.update { it.copy(isRerouting = true, statusMessage = "Rerouting...") }
                     onMapInvalidated?.invoke()
-                    scope.launch {
-                        val newRoute = computeOsrmRoute(GeoPoint(loc.latitude, loc.longitude), route.destination, route.destinationLabel)
-                        if (newRoute != null) {
-                            val newSnap = TftMapMathAndParser.computeRouteProgress(
-                                route = newRoute,
-                                lat = loc.latitude,
-                                lng = loc.longitude,
-                                speedMps = if (loc.hasSpeed()) loc.speed else 0f
+                    activeRerouteJob = scope.launch {
+                        try {
+                            val newRoute = computeOsrmRoute(
+                                GeoPoint(loc.latitude, loc.longitude),
+                                route.destination,
+                                route.destinationLabel
                             )
-                            lastRouteSnapshot = newSnap
-                            pushInternalTbtIfPreferred(newSnap.nextStep)
+                            if (newRoute != null) {
+                                val newSnap = TftMapMathAndParser.computeRouteProgress(
+                                    route = newRoute,
+                                    lat = loc.latitude,
+                                    lng = loc.longitude,
+                                    speedMps = effectiveSpeedMps
+                                )
+                                lastRouteSnapshot = newSnap
+                                pushInternalTbtIfPreferred(newSnap.nextStep)
+                                _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
+                                DebugLogRepository.maps("LiveMap", "Rerouted to ${route.destinationLabel}")
+                            } else {
+                                _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
+                            }
+                        } catch (_: Exception) {
                             _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
-                            onMapInvalidated?.invoke()
-                            DebugLogRepository.maps("LiveMap", "Rerouted to ${route.destinationLabel}")
-                        } else {
-                            _uiState.update { it.copy(isRerouting = false) }
+                        } finally {
                             onMapInvalidated?.invoke()
                         }
                     }
@@ -1580,23 +2024,25 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         if (!currentState.hasGpsFix || !NavigationIntentLauncher.hasValidCoordinates(currentState.lat, currentState.lng)) return
         val now = SystemClock.elapsedRealtime()
         lastRerouteAttemptMs = now
+        offRouteStrikeCount = 0
+        activeRerouteJob?.cancel()
         _uiState.update { it.copy(isRerouting = true, statusMessage = "Rerouting...") }
         onMapInvalidated?.invoke()
-        scope.launch {
-            val newRoute = computeOsrmRoute(GeoPoint(currentState.lat, currentState.lng), route.destination, route.destinationLabel)
-            if (newRoute != null) {
-                val newSnap = TftMapMathAndParser.computeRouteProgress(
-                    route = newRoute,
-                    lat = currentState.lat,
-                    lng = currentState.lng,
-                    speedMps = 0f
-                )
-                lastRouteSnapshot = newSnap
-                pushInternalTbtIfPreferred(newSnap.nextStep)
+        activeRerouteJob = scope.launch {
+            try {
+                val newRoute = computeOsrmRoute(GeoPoint(currentState.lat, currentState.lng), route.destination, route.destinationLabel)
+                if (newRoute != null) {
+                    val newSnap = TftMapMathAndParser.computeRouteProgress(
+                        route = newRoute,
+                        lat = currentState.lat,
+                        lng = currentState.lng,
+                        speedMps = currentState.speedKmh / 3.6f
+                    )
+                    lastRouteSnapshot = newSnap
+                    pushInternalTbtIfPreferred(newSnap.nextStep)
+                }
+            } finally {
                 _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
-                onMapInvalidated?.invoke()
-            } else {
-                _uiState.update { it.copy(isRerouting = false) }
                 onMapInvalidated?.invoke()
             }
         }
@@ -1617,7 +2063,10 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     fun hasActiveTbtOwner(): Boolean = ownsBleTbtStream && (activeRoutePlan != null || lastRouteSnapshot != null)
 
     private fun pushInternalTbtIfPreferred(step: ParsedNavigationStep) {
-        if (GoogleMapsNotificationListener.hasActiveExternalNavigation() || bleManager.isSimulationRunning.value) {
+        if (bleManager.isSimulationRunning.value) return
+        if (appSettings.primaryNavMode == AppSettings.NAV_MODE_BLUETOOTH &&
+            GoogleMapsNotificationListener.hasActiveExternalNavigation()
+        ) {
             return
         }
         ownsBleTbtStream = true
@@ -1653,6 +2102,9 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     fun clearActiveRoute() {
         arrivalClearJob?.cancel()
         arrivalClearJob = null
+        activeRerouteJob?.cancel()
+        activeRerouteJob = null
+        offRouteStrikeCount = 0
         pendingRouteTarget = null
         activeRoutePlan = null
         lastRouteSnapshot = null
@@ -1662,9 +2114,12 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 destinationLabel = "",
                 previewLat = null,
                 previewLng = null,
+                destLat = null,
+                destLng = null,
                 remainingDistanceText = "",
                 remainingEtaText = "",
                 isLoadingRoute = false,
+                isRerouting = false,
                 statusMessage = ""
             )
         }
@@ -1780,8 +2235,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         combined.addAll(localMatches)
         for (item in remoteMatches) {
             val dup = combined.any { existing ->
-                existing.title.equals(item.title, ignoreCase = true) &&
-                    TftMapMathAndParser.haversineMeters(existing.lat, existing.lng, item.lat, item.lng) < 80.0
+                val d = TftMapMathAndParser.haversineMeters(existing.lat, existing.lng, item.lat, item.lng)
+                d < 45.0 || (existing.title.equals(item.title, ignoreCase = true) && d < 120.0)
             }
             if (!dup) {
                 combined.add(item)
@@ -1791,33 +2246,159 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         combined
     }
 
-    private fun queryRemotePlaces(
+    private suspend fun queryAndroidGeocoder(
+        query: String,
+        originLat: Double?,
+        originLng: Double?,
+        maxResults: Int
+    ): List<PlaceSuggestion> {
+        if (!Geocoder.isPresent()) return emptyList()
+        val geocoder = Geocoder(context, Locale.getDefault())
+        val hasOrigin = originLat != null && originLng != null &&
+            NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)
+        val loLat = if (hasOrigin) (originLat!! - 0.8).coerceAtLeast(-85.0) else -85.0
+        val loLng = if (hasOrigin) (originLng!! - 0.8).coerceAtLeast(-179.9) else -179.9
+        val hiLat = if (hasOrigin) (originLat!! + 0.8).coerceAtMost(85.0) else 85.0
+        val hiLng = if (hasOrigin) (originLng!! + 0.8).coerceAtMost(179.9) else 179.9
+
+        val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val deferred = CompletableDeferred<List<android.location.Address>>()
+            try {
+                if (hasOrigin) {
+                    geocoder.getFromLocationName(query, maxResults, loLat, loLng, hiLat, hiLng) { list ->
+                        deferred.complete(list)
+                    }
+                } else {
+                    geocoder.getFromLocationName(query, maxResults) { list ->
+                        deferred.complete(list)
+                    }
+                }
+            } catch (_: Exception) {
+                deferred.complete(emptyList())
+            }
+            withTimeoutOrNull(2200L) { deferred.await() }.orEmpty()
+        } else {
+            try {
+                @Suppress("DEPRECATION")
+                if (hasOrigin) {
+                    geocoder.getFromLocationName(query, maxResults, loLat, loLng, hiLat, hiLng).orEmpty()
+                } else {
+                    geocoder.getFromLocationName(query, maxResults).orEmpty()
+                }
+            } catch (_: Exception) {
+                emptyList()
+            }
+        }
+
+        return addresses.mapNotNull { addr ->
+            if (!addr.hasLatitude() || !addr.hasLongitude()) return@mapNotNull null
+            val la = addr.latitude
+            val ln = addr.longitude
+            if (!NavigationIntentLauncher.hasValidCoordinates(la, ln)) return@mapNotNull null
+            val line0 = (0..addr.maxAddressLineIndex).mapNotNull { idx -> addr.getAddressLine(idx)?.trim() }
+                .firstOrNull { it.isNotBlank() }
+            val title = addr.featureName?.trim()
+                ?.takeIf { it.isNotBlank() && !it.all { ch -> ch.isDigit() || ch == '+' } }
+                ?: addr.thoroughfare?.trim()
+                ?: addr.subLocality?.trim()
+                ?: line0?.substringBefore(',')
+                ?: "Pinned Place"
+            val subtitle = listOfNotNull(
+                addr.subLocality?.trim()?.takeUnless { it.equals(title, true) },
+                addr.locality?.trim()?.takeUnless { it.equals(title, true) },
+                addr.adminArea?.trim()
+            ).distinct().joinToString(", ").ifBlank {
+                line0 ?: String.format(Locale.US, "%.4f, %.4f", la, ln)
+            }
+            val dist = if (hasOrigin) TftMapMathAndParser.haversineMeters(originLat!!, originLng!!, la, ln) else null
+            PlaceSuggestion(title, subtitle, la, ln, dist, source = "search")
+        }
+    }
+
+    private fun queryPhotonAndNominatimSync(
         query: String,
         originLat: Double?,
         originLng: Double?,
         limit: Int
     ): List<PlaceSuggestion> {
         val encoded = URLEncoder.encode(query, "UTF-8")
-        val bias = if (originLat != null && originLng != null &&
+        val hasOrigin = originLat != null && originLng != null &&
             NavigationIntentLauncher.hasValidCoordinates(originLat, originLng)
-        ) {
-            String.format(Locale.US, "&lat=%.5f&lon=%.5f", originLat, originLng)
+        val bias = if (hasOrigin) {
+            String.format(Locale.US, "&lat=%.5f&lon=%.5f&location_bias_scale=0.5", originLat, originLng)
         } else {
             ""
         }
 
-        val photonUrl = "https://photon.komoot.io/api/?q=$encoded&limit=$limit$bias"
+        val collected = ArrayList<PlaceSuggestion>()
+        val photonUrl = "https://photon.komoot.io/api/?q=$encoded&lang=en&limit=${limit.coerceAtLeast(8)}$bias"
         CellularNetworkHttp.getText(context, photonUrl, connectTimeoutMs = 3000, readTimeoutMs = 4000)?.let { raw ->
-            val parsed = TftMapMathAndParser.parsePhotonSearchResults(raw, originLat, originLng, limit)
-            if (parsed.isNotEmpty()) return parsed
+            collected.addAll(TftMapMathAndParser.parsePhotonSearchResults(raw, originLat, originLng, limit.coerceAtLeast(8)))
         }
 
-        val nominatimUrl = "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&addressdetails=1&limit=${limit.coerceAtMost(6)}"
-        CellularNetworkHttp.getText(context, nominatimUrl, connectTimeoutMs = 3500, readTimeoutMs = 4500)?.let { raw ->
-            val parsed = TftMapMathAndParser.parseNominatimSearchResults(raw, originLat, originLng, limit)
-            if (parsed.isNotEmpty()) return parsed
+        val now = SystemClock.elapsedRealtime()
+        if (collected.size < 3 || now - lastNominatimCallMs >= 1000L) {
+            val waitMs = (lastNominatimCallMs + 1000L - now).coerceIn(0L, 1000L)
+            if (waitMs > 0L && collected.isEmpty()) {
+                try { Thread.sleep(waitMs) } catch (_: InterruptedException) {}
+            }
+            lastNominatimCallMs = SystemClock.elapsedRealtime()
+            val country = Locale.getDefault().country.lowercase(Locale.ROOT).takeIf { it.length == 2 }
+            val ccParam = if (country != null) "&countrycodes=$country" else ""
+            val vbParam = if (hasOrigin) {
+                String.format(
+                    Locale.US,
+                    "&viewbox=%.4f,%.4f,%.4f,%.4f",
+                    originLng!! - 0.85,
+                    originLat!! + 0.85,
+                    originLng + 0.85,
+                    originLat - 0.85
+                )
+            } else ""
+            val nominatimUrl =
+                "https://nominatim.openstreetmap.org/search?q=$encoded&format=jsonv2&addressdetails=1&accept-language=en&limit=${limit.coerceAtLeast(6)}$ccParam$vbParam"
+            CellularNetworkHttp.getText(context, nominatimUrl, connectTimeoutMs = 3500, readTimeoutMs = 4500)?.let { raw ->
+                collected.addAll(TftMapMathAndParser.parseNominatimSearchResults(raw, originLat, originLng, limit.coerceAtLeast(6)))
+            }
         }
-        return emptyList()
+        return collected
+    }
+
+    private suspend fun queryRemotePlaces(
+        query: String,
+        originLat: Double?,
+        originLng: Double?,
+        limit: Int
+    ): List<PlaceSuggestion> = coroutineScope {
+        val variants = TftMapMathAndParser.buildSearchQueryVariants(query).ifEmpty { listOf(query) }
+        val primary = variants.first()
+
+        val geoJob = async(Dispatchers.IO) { queryAndroidGeocoder(primary, originLat, originLng, maxResults = limit) }
+        val osmJob = async(Dispatchers.IO) { queryPhotonAndNominatimSync(primary, originLat, originLng, limit) }
+
+        val firstPass = ArrayList<PlaceSuggestion>().apply {
+            addAll(geoJob.await())
+            addAll(osmJob.await())
+        }
+
+        // If misspelled/glued query returned empty or weak matches (e.g. "ozone navallur" / "techopark"), try normalized variants.
+        if (variants.size > 1 && firstPass.size < 2) {
+            for (alt in variants.drop(1)) {
+                val altGeo = queryAndroidGeocoder(alt, originLat, originLng, maxResults = limit)
+                val altOsm = withContext(Dispatchers.IO) { queryPhotonAndNominatimSync(alt, originLat, originLng, limit) }
+                firstPass.addAll(altGeo)
+                firstPass.addAll(altOsm)
+                if (firstPass.size >= 4) break
+            }
+        }
+
+        TftMapMathAndParser.rankAndMergePlaces(
+            candidates = firstPass,
+            query = query,
+            originLat = originLat,
+            originLng = originLng,
+            maxResults = limit
+        )
     }
 
     private fun getOriginCoordinatesFallback(): Pair<Double, Double>? {
@@ -1948,6 +2529,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                     destinationLabel = destLabel,
                     previewLat = destLat,
                     previewLng = destLng,
+                    destLat = destLat,
+                    destLng = destLng,
                     statusMessage = "Waiting for GPS lock ($destLabel)"
                 )
             }
@@ -1983,6 +2566,14 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         val route = computeOsrmRoute(origin, dest, label) ?: return null
         val snap = TftMapMathAndParser.computeRouteProgress(route, origin.lat, origin.lng, 0f)
         lastRouteSnapshot = snap
+        offRouteStrikeCount = 0
+        if (!hasHeadingLock || _uiState.value.speedKmh < 3.5f) {
+            TftMapMathAndParser.initialRouteBearing(route.polyline)?.let { departBearing ->
+                lastGpsFixBearingDeg = departBearing
+                _uiState.update { it.copy(bearingDeg = departBearing) }
+                synchronized(followState) { followState.bearingDeg = departBearing }
+            }
+        }
         pushInternalTbtIfPreferred(snap.nextStep)
         DebugLogRepository.logRateLimited(
             key = "osrm_route_ok",
@@ -1999,57 +2590,132 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             "https://router.project-osrm.org",
             "https://routing.openstreetmap.de/routed-car"
         )
+        val bearingParam = if (hasHeadingLock && _uiState.value.speedKmh >= 6.0f) {
+            String.format(Locale.US, "&bearings=%.0f,45;", ((lastGpsFixBearingDeg % 360f) + 360f) % 360f)
+        } else {
+            ""
+        }
+        val paramVariants = if (bearingParam.isNotEmpty()) listOf(bearingParam, "") else listOf("")
         for (server in servers) {
-            val url = String.format(
-                Locale.US,
-                "$server/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=polyline6&steps=true",
-                origin.lng, origin.lat, dest.lng, dest.lat
-            )
-            val raw = CellularNetworkHttp.getText(context, url, connectTimeoutMs = 4500, readTimeoutMs = 6000)
-            if (raw != null) {
-                val route = TftMapMathAndParser.parseOsrmRouteResponse(raw, label, origin, dest)
-                if (route != null) {
-                    arrivalClearJob?.cancel()
-                    arrivalClearJob = null
-                    activeRoutePlan = route
-                    _uiState.update {
-                        it.copy(
-                            routeActive = true,
-                            isLoadingRoute = false,
-                            destinationLabel = label,
-                            previewLat = null,
-                            previewLng = null,
-                            remainingDistanceText = TftMapMathAndParser.formatDistanceMeters(route.totalDistanceMeters.roundToInt()),
-                            remainingEtaText = TftMapMathAndParser.formatEtaDuration(route.totalDurationSeconds.roundToInt()),
-                            statusMessage = ""
-                        )
+            for (extraParams in paramVariants) {
+                val url = String.format(
+                    Locale.US,
+                    "$server/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=polyline6&steps=true%s",
+                    origin.lng, origin.lat, dest.lng, dest.lat, extraParams
+                )
+                val raw = CellularNetworkHttp.getText(context, url, connectTimeoutMs = 4500, readTimeoutMs = 6000)
+                if (raw != null) {
+                    val route = TftMapMathAndParser.parseOsrmRouteResponse(raw, label, origin, dest)
+                    if (route != null) {
+                        arrivalClearJob?.cancel()
+                        arrivalClearJob = null
+                        activeRoutePlan = route
+                        _uiState.update {
+                            it.copy(
+                                routeActive = true,
+                                isLoadingRoute = false,
+                                destinationLabel = label,
+                                previewLat = null,
+                                previewLng = null,
+                                destLat = dest.lat,
+                                destLng = dest.lng,
+                                remainingDistanceText = TftMapMathAndParser.formatDistanceMeters(route.totalDistanceMeters.roundToInt()),
+                                remainingEtaText = TftMapMathAndParser.formatEtaDuration(route.totalDurationSeconds.roundToInt()),
+                                statusMessage = ""
+                            )
+                        }
+                        onMapInvalidated?.invoke()
+                        return route
                     }
-                    onMapInvalidated?.invoke()
-                    return route
                 }
             }
         }
         return null
     }
 
-    private fun geocodeQuery(query: String): Pair<Double, Double>? {
+    private suspend fun geocodeQuery(query: String): Pair<Double, Double>? {
         val origin = getOriginCoordinatesFallback()
-        val remote = queryRemotePlaces(query.trim(), origin?.first, origin?.second, limit = 1)
+        val remote = queryRemotePlaces(query.trim(), origin?.first, origin?.second, limit = 5)
         if (remote.isNotEmpty()) {
             return remote[0].lat to remote[0].lng
         }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-            try {
-                @Suppress("DEPRECATION")
-                val list = Geocoder(context, Locale.getDefault()).getFromLocationName(query.trim(), 1)
-                val first = list?.firstOrNull()
-                if (first != null && NavigationIntentLauncher.hasValidCoordinates(first.latitude, first.longitude)) {
-                    return first.latitude to first.longitude
-                }
-            } catch (_: Exception) {
-            }
-        }
         return null
+    }
+
+    /**
+     * Renders a compact route polyline preview bitmap (origin green dot, trimmed OSRM polyline,
+     * destination red pin) for verifying a search result or shared pin directly inside the phone hub.
+     */
+    fun renderRoutePreviewBitmap(widthPx: Int, heightPx: Int, nightMode: Boolean = true): Bitmap? {
+        if (widthPx <= 0 || heightPx <= 0) return null
+        val route = activeRoutePlan
+        val st = _uiState.value
+        val destLat = route?.destination?.lat ?: st.destLat ?: st.previewLat
+        val destLng = route?.destination?.lng ?: st.destLng ?: st.previewLng
+        if (destLat == null || destLng == null) return null
+
+        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        c.drawColor(if (nightMode) Color.rgb(16, 20, 26) else Color.rgb(238, 242, 246))
+
+        val gPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = if (nightMode) Color.argb(38, 255, 255, 255) else Color.argb(28, 0, 0, 0)
+            strokeWidth = 1f
+        }
+        val step = 28f
+        var gx = step
+        while (gx < widthPx) { c.drawLine(gx, 0f, gx, heightPx.toFloat(), gPaint); gx += step }
+        var gy = step
+        while (gy < heightPx) { c.drawLine(0f, gy, widthPx.toFloat(), gy, gPaint); gy += step }
+
+        val poly = route?.polyline
+        if (poly != null && poly.size >= 2) {
+            var minX = Double.MAX_VALUE; var maxX = -Double.MAX_VALUE
+            var minY = Double.MAX_VALUE; var maxY = -Double.MAX_VALUE
+            for (i in route.normMercatorX.indices) {
+                val x = route.normMercatorX[i]; val y = route.normMercatorY[i]
+                if (x < minX) minX = x; if (x > maxX) maxX = x
+                if (y < minY) minY = y; if (y > maxY) maxY = y
+            }
+            val pad = 22f
+            val spanX = (maxX - minX).coerceAtLeast(1e-6)
+            val spanY = (maxY - minY).coerceAtLeast(1e-6)
+            val scale = min((widthPx - pad * 2f) / spanX, (heightPx - pad * 2f) / spanY)
+            val offX = (widthPx - spanX * scale) * 0.5
+            val offY = (heightPx - spanY * scale) * 0.5
+
+            val path = Path()
+            for (i in route.normMercatorX.indices) {
+                val sx = (offX + (route.normMercatorX[i] - minX) * scale).toFloat()
+                val sy = (offY + (route.normMercatorY[i] - minY) * scale).toFloat()
+                if (i == 0) path.moveTo(sx, sy) else path.lineTo(sx, sy)
+            }
+            val casing = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 9f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+                color = COLOR_ROUTE_CASING_NIGHT
+            }
+            val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = 5f; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
+                color = COLOR_ROUTE_FILL_NIGHT
+            }
+            c.drawPath(path, casing)
+            c.drawPath(path, fill)
+
+            val sx0 = (offX + (route.normMercatorX.first() - minX) * scale).toFloat()
+            val sy0 = (offY + (route.normMercatorY.first() - minY) * scale).toFloat()
+            val dx = (offX + (route.normMercatorX.last() - minX) * scale).toFloat()
+            val dy = (offY + (route.normMercatorY.last() - minY) * scale).toFloat()
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            dotPaint.color = Color.WHITE; c.drawCircle(sx0, sy0, 7f, dotPaint)
+            dotPaint.color = Color.rgb(34, 197, 94); c.drawCircle(sx0, sy0, 5f, dotPaint)
+            dotPaint.color = Color.WHITE; c.drawCircle(dx, dy, 8f, dotPaint)
+            dotPaint.color = COLOR_DEST_PIN; c.drawCircle(dx, dy, 6f, dotPaint)
+        } else {
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+            dotPaint.color = Color.WHITE; c.drawCircle(widthPx * 0.5f, heightPx * 0.5f, 9f, dotPaint)
+            dotPaint.color = COLOR_DEST_PIN; c.drawCircle(widthPx * 0.5f, heightPx * 0.5f, 7f, dotPaint)
+        }
+        return bmp
     }
 
     /**
@@ -2084,22 +2750,28 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         val anchorY = if (state.headingUp) 175f else 185f
 
         val now = SystemClock.elapsedRealtime()
-        val dtSec = ((now - lastGpsFixTimestampMs) / 1000f).coerceIn(0f, 1.2f)
-        val extrapolatedLat: Double
-        val extrapolatedLng: Double
-        if (state.hasGpsFix && lastGpsFixSpeedMps >= 1.5f && dtSec in 0.04f..1.2f) {
-            val distM = (lastGpsFixSpeedMps * dtSec).toDouble()
-            val radBearing = Math.toRadians(lastGpsFixBearingDeg.toDouble())
-            val deltaLat = (distM * Math.cos(radBearing)) / 111320.0
-            val deltaLng = (distM * Math.sin(radBearing)) / (111320.0 * Math.cos(Math.toRadians(lastGpsFixLat)))
-            extrapolatedLat = lastGpsFixLat + deltaLat
-            extrapolatedLng = lastGpsFixLng + deltaLng
+        val camLat: Double
+        val camLng: Double
+        if (state.hasGpsFix) {
+            val smoothed = synchronized(followState) {
+                val dtStepSec = if (lastFollowStepElapsedMs > 0L) {
+                    ((now - lastFollowStepElapsedMs) / 1000f).coerceIn(0f, 0.2f)
+                } else {
+                    0f
+                }
+                lastFollowStepElapsedMs = now
+                if (followState.hasFix) {
+                    TftMapMathAndParser.stepFollow(followState, dtStepSec, now)
+                } else {
+                    state.lat to state.lng
+                }
+            }
+            camLat = smoothed.first
+            camLng = smoothed.second
         } else {
-            extrapolatedLat = state.lat
-            extrapolatedLng = state.lng
+            camLat = state.previewLat ?: state.lat
+            camLng = state.previewLng ?: state.lng
         }
-        val camLat = if (state.hasGpsFix) extrapolatedLat else (state.previewLat ?: state.lat)
-        val camLng = if (state.hasGpsFix) extrapolatedLng else (state.previewLng ?: state.lng)
 
         canvas.save()
         // Map tiles span the full 800x480 canvas so the cluster's hardware gauges sit seamlessly on top
@@ -2116,6 +2788,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 centerLng = camLng,
                 bearingDeg = if (state.headingUp) state.bearingDeg else 0f,
                 cursorBearingDeg = state.bearingDeg,
+                rotateMapByHeading = state.headingUp,
                 zoom = zoom,
                 darkMode = !daylightMode
             )
@@ -2173,6 +2846,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         centerLng: Double,
         bearingDeg: Float,
         cursorBearingDeg: Float,
+        rotateMapByHeading: Boolean,
         zoom: Int,
         darkMode: Boolean
     ) {
@@ -2181,13 +2855,13 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         val centerWy = TftMapMathAndParser.latToNormY(centerLat) * worldScale
         canvas.save()
         canvas.translate(anchorX, anchorY)
-        if (bearingDeg != 0f) {
+        if (rotateMapByHeading && bearingDeg != 0f) {
             canvas.rotate(-bearingDeg)
         }
 
         // When rotated, cover bounding radius diagonal so corners never show un-tiled holes.
         // When North-up (no rotation), use tight bounds saving ~40% off-screen tile fetches.
-        val halfDiag = if (bearingDeg != 0f) {
+        val halfDiag = if (rotateMapByHeading) {
             sqrt((w * w + h * h).toDouble()).toFloat() * 0.65f
         } else {
             max(w, h) * 0.55f
@@ -2234,19 +2908,35 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             }
         }
 
-        // Draw active OSRM route polyline using precomputed normalized Mercator coordinates
+        // Draw remaining OSRM route polyline from projected cut forward (crossed blue trail is trimmed behind rider).
         val route = activeRoutePlan
         if (route != null && route.normMercatorX.size >= 2) {
             routePath.reset()
             val normX = route.normMercatorX
             val normY = route.normMercatorY
-            for (i in normX.indices) {
-                val sx = (normX[i] * worldScale - centerWx).toFloat()
-                val sy = (normY[i] * worldScale - centerWy).toFloat()
-                if (i == 0) {
-                    routePath.moveTo(sx, sy)
-                } else {
-                    routePath.lineTo(sx, sy)
+            val cut = lastRouteSnapshot?.takeIf { !it.arrived }?.let { snap ->
+                TftMapMathAndParser.computeRouteCut(route, snap.matchedCumMeters)
+            }
+            if (cut != null) {
+                routePath.moveTo(
+                    (cut.normX * worldScale - centerWx).toFloat(),
+                    (cut.normY * worldScale - centerWy).toFloat()
+                )
+                for (i in cut.endIndex until normX.size) {
+                    routePath.lineTo(
+                        (normX[i] * worldScale - centerWx).toFloat(),
+                        (normY[i] * worldScale - centerWy).toFloat()
+                    )
+                }
+            } else {
+                for (i in normX.indices) {
+                    val sx = (normX[i] * worldScale - centerWx).toFloat()
+                    val sy = (normY[i] * worldScale - centerWy).toFloat()
+                    if (i == 0) {
+                        routePath.moveTo(sx, sy)
+                    } else {
+                        routePath.lineTo(sx, sy)
+                    }
                 }
             }
             routeCasingPaint.color = if (darkMode) COLOR_ROUTE_CASING_NIGHT else COLOR_ROUTE_CASING_DAY
@@ -2269,7 +2959,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
 
         // Rotate bike cursor back to actual heading relative to map
         canvas.save()
-        if (bearingDeg == 0f) {
+        if (!rotateMapByHeading) {
             canvas.rotate(cursorBearingDeg)
         }
         canvas.drawCircle(0f, 0f, 20f, markerHaloPaint)

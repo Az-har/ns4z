@@ -6824,7 +6824,10 @@ class MainActivity : AppCompatActivity() {
         val cardPreview = sheetView.findViewById<MaterialCardView>(R.id.cardNavPreview)
         val pbResolving = sheetView.findViewById<ProgressBar>(R.id.pbNavResolving)
         val tvPreviewTitle = sheetView.findViewById<TextView>(R.id.tvNavPreviewTitle)
+        val tvPreviewCoords = sheetView.findViewById<TextView>(R.id.tvNavPreviewCoords)
         val tvPreviewStats = sheetView.findViewById<TextView>(R.id.tvNavPreviewStats)
+        val ivPreviewRouteMap = sheetView.findViewById<ImageView>(R.id.ivNavPreviewRouteMap)
+        val btnVerifyInGoogleMaps = sheetView.findViewById<MaterialButton>(R.id.btnVerifyInGoogleMaps)
         val btnStart = sheetView.findViewById<MaterialButton>(R.id.btnStartTftRoute)
         val btnMaps = sheetView.findViewById<MaterialButton>(R.id.btnLaunchGoogleMaps)
         val btnScreenMirror = sheetView.findViewById<MaterialButton>(R.id.btnStartScreenMirrorRoute)
@@ -6864,6 +6867,12 @@ class MainActivity : AppCompatActivity() {
         }
         cardPreview.setCardBackgroundColor(theme.cardColor)
         cardPreview.strokeColor = theme.cardBorderColor
+        tvPreviewCoords?.setTextColor(theme.textSecondaryColor)
+        btnVerifyInGoogleMaps?.apply {
+            strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+            setTextColor(theme.textSecondaryColor)
+            iconTint = ColorStateList.valueOf(theme.textSecondaryColor)
+        }
         btnStart.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
         btnStart.setTextColor(theme.onPrimaryColor)
         btnStart.iconTint = ColorStateList.valueOf(theme.onPrimaryColor)
@@ -6894,6 +6903,35 @@ class MainActivity : AppCompatActivity() {
         var searchJob: kotlinx.coroutines.Job? = null
         var selectedExactTarget: com.pulsarnav.app.wifi.PlaceSuggestion? = null
         var suppressNextSearch = false
+        var verifiedReadyQuery: String? = null
+        var verifiedDestCoords: Pair<Double, Double>? = null
+        var verifiedDestLabel: String? = null
+
+        fun refreshPreviewMapAndCoords(subtitleHint: String? = null) {
+            val state = mapEngine.uiState.value
+            val lat = state.destLat ?: selectedExactTarget?.lat
+            val lng = state.destLng ?: selectedExactTarget?.lng
+            if (lat != null && lng != null && NavigationIntentLauncher.hasValidCoordinates(lat, lng)) {
+                verifiedDestCoords = lat to lng
+                verifiedDestLabel = state.destinationLabel.ifBlank { selectedExactTarget?.title ?: etInput.text.toString().trim() }
+                val sub = subtitleHint?.takeIf { it.isNotBlank() } ?: selectedExactTarget?.subtitle?.takeIf { it.isNotBlank() }
+                val coordsStr = String.format(Locale.US, "%.4f, %.4f", lat, lng)
+                tvPreviewCoords?.text = if (sub != null) "$sub • $coordsStr" else coordsStr
+                tvPreviewCoords?.visibility = View.VISIBLE
+                btnVerifyInGoogleMaps?.visibility = View.VISIBLE
+            } else {
+                verifiedDestCoords = null
+                tvPreviewCoords?.visibility = View.GONE
+                btnVerifyInGoogleMaps?.visibility = View.GONE
+            }
+            val bmp = mapEngine.renderRoutePreviewBitmap(dpToPx(320), dpToPx(112), nightMode = true)
+            if (bmp != null) {
+                ivPreviewRouteMap?.setImageBitmap(bmp)
+                ivPreviewRouteMap?.visibility = View.VISIBLE
+            } else {
+                ivPreviewRouteMap?.visibility = View.GONE
+            }
+        }
 
         ivDismiss.setOnClickListener { dialog.dismiss() }
         dialog.setOnDismissListener {
@@ -6916,17 +6954,27 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        fun onRouteResolvedUi(ok: Boolean, fallbackLabel: String, message: String, autoDismissSheet: Boolean) {
+        fun onRouteResolvedUi(ok: Boolean, fallbackLabel: String, message: String, autoDismissSheet: Boolean, subtitleHint: String? = null) {
             runOnUiThread {
                 pbResolving.visibility = View.GONE
                 btnStart.isEnabled = true
                 if (ok) {
                     val state = mapEngine.uiState.value
                     tvPreviewTitle.text = state.destinationLabel.ifBlank { fallbackLabel }
-                    tvPreviewStats.text = listOfNotNull(
+                    val statsText = listOfNotNull(
                         state.remainingDistanceText.ifBlank { null },
                         state.remainingEtaText.ifBlank { null }
                     ).joinToString(" • ").ifBlank { "Route ready" }
+                    tvPreviewStats.text = if (autoDismissSheet) {
+                        statsText
+                    } else {
+                        "$statsText • Check route & tap Confirm to open TFT Map"
+                    }
+                    refreshPreviewMapAndCoords(subtitleHint)
+                    verifiedReadyQuery = etInput.text.toString().trim()
+                    if (!autoDismissSheet) {
+                        btnStart.text = "Confirm & Open TFT Map"
+                    }
                     btnStop.visibility = View.VISIBLE
                     showFeedback(message)
                     if (autoDismissSheet) {
@@ -6936,6 +6984,11 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 } else {
+                    verifiedReadyQuery = null
+                    ivPreviewRouteMap?.visibility = View.GONE
+                    btnVerifyInGoogleMaps?.visibility = View.GONE
+                    tvPreviewCoords?.visibility = View.GONE
+                    btnStart.text = "2) TFT Mapping (Default) — Open TFT Map"
                     tvPreviewStats.text = message
                     showFeedback(message, isAlert = true)
                 }
@@ -6945,6 +6998,7 @@ class MainActivity : AppCompatActivity() {
         fun performStartExactTarget(place: com.pulsarnav.app.wifi.PlaceSuggestion, autoDismissSheet: Boolean = true) {
             selectedExactTarget = place
             suppressNextSearch = true
+            verifiedReadyQuery = null
             etInput.setText(place.title)
             etInput.setSelection(place.title.length)
             cardSearchResults?.visibility = View.GONE
@@ -6952,13 +7006,17 @@ class MainActivity : AppCompatActivity() {
             cardPreview.visibility = View.VISIBLE
             pbResolving.visibility = View.VISIBLE
             tvPreviewTitle.text = place.title
+            tvPreviewCoords?.text = String.format(Locale.US, "%s • %.4f, %.4f", place.subtitle, place.lat, place.lng)
+            tvPreviewCoords?.visibility = View.VISIBLE
+            ivPreviewRouteMap?.visibility = View.GONE
+            btnVerifyInGoogleMaps?.visibility = View.GONE
             tvPreviewStats.text = "Calculating Open TFT Map route..."
             btnStart.isEnabled = false
             btnStop.visibility = View.GONE
 
             ensureTftMirrorReadyForRoute()
             mapEngine.startRouteToExactCoordinates(place.lat, place.lng, place.title) { ok, message ->
-                onRouteResolvedUi(ok, place.title, message, autoDismissSheet)
+                onRouteResolvedUi(ok, place.title, message, autoDismissSheet, place.subtitle)
             }
         }
 
@@ -6980,9 +7038,13 @@ class MainActivity : AppCompatActivity() {
                 it.isNotBlank() && !it.startsWith("http", ignoreCase = true)
             } ?: q.take(40)
 
+            verifiedReadyQuery = null
             cardPreview.visibility = View.VISIBLE
             pbResolving.visibility = View.VISIBLE
             tvPreviewTitle.text = displayLabel
+            tvPreviewCoords?.visibility = View.GONE
+            ivPreviewRouteMap?.visibility = View.GONE
+            btnVerifyInGoogleMaps?.visibility = View.GONE
             tvPreviewStats.text = if (parsedPreview?.urlToResolve != null) {
                 "Extracting exact Google Maps pin..."
             } else {
@@ -7023,7 +7085,7 @@ class MainActivity : AppCompatActivity() {
                     setPadding(dpToPx(12), dpToPx(9), dpToPx(12), dpToPx(9))
                     setOnClickListener {
                         provideHapticFeedback()
-                        performStartExactTarget(item, autoDismissSheet = true)
+                        performStartExactTarget(item, autoDismissSheet = false)
                     }
                 }
                 val iconRes = when (item.source) {
@@ -7199,11 +7261,17 @@ class MainActivity : AppCompatActivity() {
                 if (selectedExactTarget != null && !selectedExactTarget!!.title.equals(text.trim(), ignoreCase = true)) {
                     selectedExactTarget = null
                 }
+                if (verifiedReadyQuery != null && !verifiedReadyQuery.equals(text.trim(), ignoreCase = true)) {
+                    verifiedReadyQuery = null
+                    btnStart.text = "2) TFT Mapping (Default) — Open TFT Map"
+                }
                 scheduleLivePlaceSearch(text)
             }
         })
         ivClear.setOnClickListener {
             selectedExactTarget = null
+            verifiedReadyQuery = null
+            btnStart.text = "2) TFT Mapping (Default) — Open TFT Map"
             etInput.setText("")
         }
 
@@ -7217,7 +7285,31 @@ class MainActivity : AppCompatActivity() {
                 currentState.remainingDistanceText.ifBlank { null },
                 currentState.remainingEtaText.ifBlank { null }
             ).joinToString(" • ").ifBlank { "Active on TFT Cluster" }
+            refreshPreviewMapAndCoords()
             btnStop.visibility = View.VISIBLE
+        }
+
+        btnVerifyInGoogleMaps?.setOnClickListener {
+            provideHapticFeedback()
+            val coords = verifiedDestCoords
+            if (coords != null) {
+                val uri = Uri.parse(
+                    String.format(
+                        Locale.US,
+                        "geo:%.6f,%.6f?q=%.6f,%.6f(%s)",
+                        coords.first,
+                        coords.second,
+                        coords.first,
+                        coords.second,
+                        Uri.encode(verifiedDestLabel ?: "Destination")
+                    )
+                )
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, uri).setPackage("com.google.android.apps.maps"))
+                }.onFailure {
+                    launchGoogleMapsForCastScreenFirst(String.format(Locale.US, "%.6f,%.6f", coords.first, coords.second))
+                }
+            }
         }
 
         fun refreshRecentList() {
@@ -7355,32 +7447,43 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnStart.setOnClickListener {
-            performStartRoute(etInput.text.toString(), autoDismissSheet = true)
+            val currentText = etInput.text.toString().trim()
+            if (verifiedReadyQuery != null && verifiedReadyQuery.equals(currentText, ignoreCase = true) && mapEngine.uiState.value.routeActive) {
+                ensureTftMirrorReadyForRoute()
+                dialog.dismiss()
+            } else {
+                performStartRoute(currentText, autoDismissSheet = true)
+            }
         }
 
         etInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_SEARCH) {
-                performStartRoute(etInput.text.toString(), autoDismissSheet = true)
+                performStartRoute(etInput.text.toString(), autoDismissSheet = false)
                 true
             } else false
         }
 
         btnMaps.setOnClickListener {
-            val q = etInput.text.toString().trim().ifBlank { null }
+            val q = verifiedDestCoords?.let { (la, ln) -> String.format(Locale.US, "%.6f,%.6f", la, ln) }
+                ?: etInput.text.toString().trim().ifBlank { null }
             dialog.dismiss()
             onBluetoothMappingModeClicked(destinationQuery = q)
         }
 
         btnScreenMirror.setOnClickListener {
-            val q = etInput.text.toString().trim().ifBlank {
-                currentState.takeIf { it.routeActive && it.destinationLabel.isNotBlank() }?.destinationLabel
-            }
+            val q = verifiedDestCoords?.let { (la, ln) -> String.format(Locale.US, "%.6f,%.6f", la, ln) }
+                ?: etInput.text.toString().trim().ifBlank {
+                    currentState.takeIf { it.routeActive && it.destinationLabel.isNotBlank() }?.destinationLabel
+                }
             dialog.dismiss()
             onScreenMirroringClicked(destinationQuery = q)
         }
 
         btnStop.setOnClickListener {
             mapEngine.clearActiveRoute()
+            verifiedReadyQuery = null
+            verifiedDestCoords = null
+            btnStart.text = "2) TFT Mapping (Default) — Open TFT Map"
             cardPreview.visibility = View.GONE
             btnStop.visibility = View.GONE
             showFeedback("NS4Z Live Map route cleared")

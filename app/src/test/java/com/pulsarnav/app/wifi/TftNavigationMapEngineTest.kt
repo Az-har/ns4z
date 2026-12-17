@@ -632,4 +632,190 @@ class TftNavigationMapEngineTest {
         assertEquals("Bengaluru, Karnataka, India", nominatim[0].subtitle)
         assertTrue((nominatim[0].distanceMeters ?: 0.0) > 4000.0)
     }
+
+    @Test
+    fun resolveHeadingUpdate_slidingAnchorAndPocketBearingAccuracyFilterWorkAcross1HzFixes() {
+        val startLat = 13.08270
+        val startLng = 80.27070
+        var lat = startLat
+        var prevLat = 0.0
+        var hasPrev = false
+        var prevTs = 0L
+        var bearing = 0f
+        var locked = false
+        var anchorLat = 0.0
+        var anchorLng = 0.0
+        var anchorTs = 0L
+
+        // 5 consecutive 1Hz steps South (~6.5m each = ~32.5m total) with phone in pocket:
+        // bogus reportedBearingDeg = 0f + poor bearingAccuracyDegrees = 110f + zero speed reported
+        for (tick in 0..5) {
+            val ts = 1000L + tick * 1000L
+            val res = TftMapMathAndParser.resolveHeadingUpdate(
+                lat = lat,
+                lng = startLng,
+                timestampMs = ts,
+                hasPrevFix = hasPrev,
+                prevLat = prevLat,
+                prevLng = startLng,
+                prevTimestampMs = prevTs,
+                prevBearingDeg = bearing,
+                prevHasHeadingLock = locked,
+                hasReportedSpeed = false,
+                reportedSpeedMps = 0f,
+                hasReportedBearing = true,
+                reportedBearingDeg = 0f,
+                anchorLat = anchorLat,
+                anchorLng = anchorLng,
+                anchorTimestampMs = anchorTs,
+                hasBearingAccuracy = true,
+                bearingAccuracyDeg = 110f,
+                isCoarseProvider = false,
+                routeSegmentBearingDeg = 180f
+            )
+            hasPrev = true
+            prevLat = lat
+            prevTs = ts
+            bearing = res.bearingDeg
+            locked = res.hasHeadingLock
+            anchorLat = res.anchorLat
+            anchorLng = res.anchorLng
+            anchorTs = res.anchorTimestampMs
+
+            if (tick >= 1) {
+                assertTrue("Tick $tick should stay heading-locked South", locked)
+                assertEquals("Tick $tick must point South (~180°), never reset North", 180f, bearing, 2.0f)
+            }
+            lat -= 0.0000585 // ~6.5m south per second
+        }
+
+        // Coarse network fix must never corrupt bearing or anchor
+        val coarseRes = TftMapMathAndParser.resolveHeadingUpdate(
+            lat = lat + 0.005,
+            lng = startLng + 0.005,
+            timestampMs = 7000L,
+            hasPrevFix = true,
+            prevLat = prevLat,
+            prevLng = startLng,
+            prevTimestampMs = prevTs,
+            prevBearingDeg = bearing,
+            prevHasHeadingLock = true,
+            hasReportedSpeed = true,
+            reportedSpeedMps = 15f,
+            hasReportedBearing = true,
+            reportedBearingDeg = 45f,
+            anchorLat = anchorLat,
+            anchorLng = anchorLng,
+            anchorTimestampMs = anchorTs,
+            hasBearingAccuracy = false,
+            bearingAccuracyDeg = 0f,
+            isCoarseProvider = true
+        )
+        assertEquals(180f, coarseRes.bearingDeg, 2.0f)
+        assertEquals(anchorLat, coarseRes.anchorLat, 1e-7)
+    }
+
+    @Test
+    fun computeRouteCut_trimsCrossedSegmentsAndAvoidsFalsePreTurnOvershoot() {
+        val origin = GeoPoint(12.9716, 77.5946)
+        val midTurn = GeoPoint(12.9761, 77.5946) // ~500m North
+        val dest = GeoPoint(12.9761, 77.5900)    // ~500m West
+        val encoded = encodePolyline6(listOf(origin, midTurn, dest))
+        val leg1Dist = TftMapMathAndParser.haversineMeters(origin.lat, origin.lng, midTurn.lat, midTurn.lng)
+        val leg2Dist = TftMapMathAndParser.haversineMeters(midTurn.lat, midTurn.lng, dest.lat, dest.lng)
+
+        val osrmJson = """
+            {
+              "code": "Ok",
+              "routes": [{
+                "geometry": "$encoded",
+                "distance": ${leg1Dist + leg2Dist},
+                "duration": 100.0,
+                "legs": [{
+                  "steps": [
+                    { "distance": $leg1Dist, "duration": 50.0, "name": "Leg 1", "maneuver": { "type": "depart", "modifier": "straight", "location": [${origin.lng}, ${origin.lat}] } },
+                    { "distance": $leg2Dist, "duration": 50.0, "name": "Leg 2", "maneuver": { "type": "turn", "modifier": "left", "location": [${midTurn.lng}, ${midTurn.lat}] } },
+                    { "distance": 0.0, "duration": 0.0, "name": "", "maneuver": { "type": "arrive", "location": [${dest.lng}, ${dest.lat}] } }
+                  ]
+                }]
+              }]
+            }
+        """.trimIndent()
+
+        val route = TftMapMathAndParser.parseOsrmRouteResponse(osrmJson, "Cut Test", origin, dest)!!
+
+        // 45m BEFORE turn with 24m lateral GPS drift (< 35m reroute threshold): must NOT false-trigger reroute
+        val preTurnDrift = TftMapMathAndParser.computeRouteProgress(
+            route = route,
+            lat = 12.97569,
+            lng = 77.59482,
+            speedMps = 8f
+        )
+        assertFalse(preTurnDrift.isRerouteNeeded)
+
+        // Halfway along leg 1 -> cut starts on leg 1 (endIndex == 1) near rider's lat
+        val midLeg1 = TftMapMathAndParser.computeRouteProgress(route, 12.97385, 77.5946, 8f)
+        val cut1 = TftMapMathAndParser.computeRouteCut(route, midLeg1.matchedCumMeters)
+        assertNotNull(cut1)
+        assertEquals(1, cut1!!.endIndex)
+        assertEquals(12.97385, cut1.cutLat, 1e-4)
+
+        // Onto leg 2 -> cut advances to endIndex == 2 (leg 1 behind rider completely omitted)
+        val midLeg2 = TftMapMathAndParser.computeRouteProgress(
+            route = route,
+            lat = 12.9761,
+            lng = 77.5923,
+            speedMps = 8f,
+            anchorCumMeters = midLeg1.matchedCumMeters
+        )
+        val cut2 = TftMapMathAndParser.computeRouteCut(route, midLeg2.matchedCumMeters)
+        assertNotNull(cut2)
+        assertEquals(2, cut2!!.endIndex)
+        assertEquals(77.5923, cut2.cutLng, 1e-4)
+        assertEquals(270f, midLeg2.segmentBearingDeg ?: -1f, 3f)
+    }
+
+    @Test
+    fun parseGoogleMapsUrl_usesLastBangPinAndPrefersSearchQueryOverViewportAtCoords() {
+        val multiPinRoute =
+            "https://www.google.com/maps/dir/Chennai/@12.9000,80.2000,13z/data=!4m9!4m8!1m1!4e1!3d13.0827!4d80.2707!1m0!3d12.8456!4d80.2264"
+        val parsedPin = TftMapMathAndParser.parseGoogleMapsUrl(multiPinRoute)
+        assertNotNull(parsedPin)
+        assertEquals(12.8456, parsedPin!!.lat ?: 0.0, 1e-4)
+        assertEquals(80.2264, parsedPin.lng ?: 0.0, 1e-4)
+
+        val searchUrl =
+            "https://www.google.com/maps/search/Ozone+Technopark+Navalur/@13.0500,80.2500,14z"
+        val parsedSearch = TftMapMathAndParser.parseGoogleMapsUrl(searchUrl)
+        assertNotNull(parsedSearch)
+        assertNull(parsedSearch!!.lat)
+        assertEquals("Ozone Technopark Navalur", parsedSearch.query)
+
+        val shareShort = TftMapMathAndParser.parseSharedMapInput("https://share.google/abc123")
+        assertNotNull(shareShort)
+        assertEquals("https://share.google/abc123", shareShort!!.urlToResolve)
+    }
+
+    @Test
+    fun rankAndMergePlaces_handlesTypoVariantsAndNearFirstForOzoneNavallur() {
+        val variants = TftMapMathAndParser.buildSearchQueryVariants("ozone techopark navallur")
+        assertTrue(variants.any { it.contains("techno park", ignoreCase = true) })
+        assertTrue(variants.any { it.contains("navalur", ignoreCase = true) })
+
+        val originLat = 12.8996 // Sholinganallur OMR
+        val originLng = 80.2279
+        val farWrong = PlaceSuggestion("Ozone Mall", "Delhi, India", 28.6139, 77.2090, 1_750_000.0)
+        val nearExact = PlaceSuggestion("Ozone Techno Park", "Navalur, OMR, Chennai", 12.8456, 80.2264, 6_000.0)
+        val nearDup = PlaceSuggestion("Ozone Techno Park Gate", "Navalur, Chennai", 12.8457, 80.22645, 6_010.0)
+
+        val ranked = TftMapMathAndParser.rankAndMergePlaces(
+            candidates = listOf(farWrong, nearExact, nearDup),
+            query = "ozone techopark navallur",
+            originLat = originLat,
+            originLng = originLng,
+            maxResults = 6
+        )
+        assertEquals(2, ranked.size) // nearDup within 45m merged
+        assertEquals("Ozone Techno Park", ranked[0].title)
+    }
 }

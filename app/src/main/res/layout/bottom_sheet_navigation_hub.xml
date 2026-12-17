@@ -542,6 +542,17 @@
             </LinearLayout>
 
             <TextView
+                android:id="@+id/tvNavPreviewCoords"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:ellipsize="end"
+                android:maxLines="2"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:visibility="gone" />
+
+            <TextView
                 android:id="@+id/tvNavPreviewStats"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
@@ -549,6 +560,36 @@
                 android:text="Calculating route..."
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
+
+            <ImageView
+                android:id="@+id/ivNavPreviewRouteMap"
+                android:layout_width="match_parent"
+                android:layout_height="112dp"
+                android:layout_marginTop="8dp"
+                android:contentDescription="Route verification map preview"
+                android:scaleType="centerCrop"
+                android:visibility="gone" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/btnVerifyInGoogleMaps"
+                style="@style/Widget.Material3.Button.OutlinedButton"
+                android:layout_width="match_parent"
+                android:layout_height="38dp"
+                android:layout_marginTop="8dp"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:text="Verify Resolved Pin in Google Maps"
+                android:textColor="@color/text_secondary"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                app:cornerRadius="10dp"
+                app:icon="@drawable/ic_navigation"
+                app:iconGravity="textStart"
+                app:iconPadding="6dp"
+                app:iconSize="15dp"
+                app:iconTint="@color/text_secondary"
+                app:strokeColor="@color/surface_border" />
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 

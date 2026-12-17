@@ -703,7 +703,7 @@ class AppSettings(context: Context) {
         }
 
     var tftMapHeadingUp: Boolean
-        get() = getSafeBoolean(KEY_TFT_MAP_HEADING_UP, false)
+        get() = getSafeBoolean(KEY_TFT_MAP_HEADING_UP, true)
         set(value) {
             prefs.edit().putBoolean(KEY_TFT_MAP_HEADING_UP, value).apply()
         }
