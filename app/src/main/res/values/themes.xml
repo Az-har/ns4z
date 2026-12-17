@@ -63,11 +63,6 @@
         <item name="cornerSizeBottomRight">@dimen/card_corner_group_inner</item>
     </style>
 
-    <style name="ShapeAppearance.NS4Z.GroupMiddle" parent="">
-        <item name="cornerFamily">rounded</item>
-        <item name="cornerSize">@dimen/card_corner_group_inner</item>
-    </style>
-
     <style name="ShapeAppearance.NS4Z.GroupBottom" parent="">
         <item name="cornerFamily">rounded</item>
         <item name="cornerSizeTopLeft">@dimen/card_corner_group_inner</item>

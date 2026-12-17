@@ -146,11 +146,14 @@ object CellularNetworkHttp {
         }
     }
 
+    private val REGEX_OG_URL = Regex("""<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val REGEX_CANONICAL_URL = Regex("""<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    private val REGEX_FALLBACK_URL = Regex("""(?:^|;)S\.browser_fallback_url=([^;]+)""")
+    private val REGEX_INTENT_SCHEME = Regex("""(?:^|;)scheme=([a-zA-Z0-9+.-]+)""")
+
     internal fun extractMetaUrlFromHtml(html: String): String? {
-        val ogRegex = Regex("""<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-        ogRegex.find(html)?.groupValues?.getOrNull(1)?.let { return it }
-        val canonicalRegex = Regex("""<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']""", RegexOption.IGNORE_CASE)
-        canonicalRegex.find(html)?.groupValues?.getOrNull(1)?.let { return it }
+        REGEX_OG_URL.find(html)?.groupValues?.getOrNull(1)?.let { return it }
+        REGEX_CANONICAL_URL.find(html)?.groupValues?.getOrNull(1)?.let { return it }
         return null
     }
 
@@ -164,7 +167,7 @@ object CellularNetworkHttp {
         }
         val intentMeta = if (fragmentIndex >= 0) intentUri.substring(fragmentIndex + "#Intent".length) else ""
 
-        val fallbackMatch = Regex("""(?:^|;)S\.browser_fallback_url=([^;]+)""").find(intentMeta)
+        val fallbackMatch = REGEX_FALLBACK_URL.find(intentMeta)
         val rawFallback = fallbackMatch?.groupValues?.getOrNull(1)
         if (!rawFallback.isNullOrBlank()) {
             val decoded = try {
@@ -175,7 +178,7 @@ object CellularNetworkHttp {
             if (decoded.isNotEmpty()) return decoded
         }
 
-        val schemeMatch = Regex("""(?:^|;)scheme=([a-zA-Z0-9+.-]+)""").find(intentMeta)
+        val schemeMatch = REGEX_INTENT_SCHEME.find(intentMeta)
         val scheme = schemeMatch?.groupValues?.getOrNull(1)?.lowercase()
         if (!scheme.isNullOrBlank() && authorityAndPath.isNotBlank()) {
             return "$scheme://$authorityAndPath"

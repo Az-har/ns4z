@@ -14,13 +14,9 @@
     <color name="wine_red_subtle">#D1E4FF</color>
     <color name="wine_red_border">#90CAF9</color>
 
-    <!-- Legacy Named Theme Aliases Mapped to Blue Owl -->
-    <color name="stealth_primary">#49454F</color>
-    <color name="amber_primary">#F57C00</color>
+    <!-- Legacy Accent Helpers Mapped to Blue Owl -->
     <color name="amber_accent">#AD3B00</color>
-    <color name="mint_primary">#286F2C</color>
     <color name="mint_accent">#286F2C</color>
-    <color name="blue_primary">#1565C0</color>
 
     <!-- Typography Hierarchy (Light Mode) -->
     <color name="text_primary">#1C1B1F</color>

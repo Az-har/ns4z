@@ -2,16 +2,12 @@ package com.pulsarnav.app.ui
 
 import com.pulsarnav.app.data.AppSettings
 
-private fun oledRgb(r: Int, g: Int, b: Int): Int =
-    (0xFF shl 24) or ((r and 0xFF) shl 16) or ((g and 0xFF) shl 8) or (b and 0xFF)
-
 private fun oledHex(hex: String): Int {
     val clean = hex.removePrefix("#")
     val value = clean.toLong(16).toInt()
     return if (clean.length == 6) (0xFF shl 24) or value else value
 }
 
-private const val OLED_BLACK = 0xFF000000.toInt()
 private const val OLED_WHITE = 0xFFFFFFFF.toInt()
 
 data class CockpitTheme(
@@ -96,11 +92,11 @@ object CockpitThemePalette {
     )
 
     fun getThemeDefinition(
-        themeKey: String,
+        @Suppress("UNUSED_PARAMETER") themeKey: String,
         isLight: Boolean,
-        customRed: Int = 21,
-        customGreen: Int = 101,
-        customBlue: Int = 192
+        @Suppress("UNUSED_PARAMETER") customRed: Int = 21,
+        @Suppress("UNUSED_PARAMETER") customGreen: Int = 101,
+        @Suppress("UNUSED_PARAMETER") customBlue: Int = 192
     ): CockpitTheme {
         val surface = if (isLight) LIGHT_SURFACE else DARK_SURFACE
         val spec = if (isLight) LIGHT_PENNYWISE_SPEC else DARK_PENNYWISE_SPEC
@@ -194,69 +190,5 @@ object CockpitThemePalette {
         val contrastBlack = contrastRatioRgb(0, 0, 0, r, g, b)
         val contrastWhite = contrastRatioRgb(255, 255, 255, r, g, b)
         return contrastBlack > contrastWhite
-    }
-
-    private fun buildCustomTheme(
-        surface: SurfacePalette,
-        isLight: Boolean,
-        r: Int,
-        g: Int,
-        b: Int
-    ): CockpitTheme {
-        val cr = r.coerceIn(0, 255)
-        val cg = g.coerceIn(0, 255)
-        val cb = b.coerceIn(0, 255)
-        val customColor = oledRgb(cr, cg, cb)
-        val onPrimary = if (shouldUseDarkForegroundOnPrimary(cr, cg, cb)) OLED_BLACK else OLED_WHITE
-        val surfaceR = (surface.cardColor shr 16) and 0xFF
-        val surfaceG = (surface.cardColor shr 8) and 0xFF
-        val surfaceB = surface.cardColor and 0xFF
-        val (ar, ag, ab) = adjustCustomAccentRgb(cr, cg, cb, surfaceR, surfaceG, surfaceB, isLight)
-        val accentColor = oledRgb(ar, ag, ab)
-        val subtle = if (isLight) {
-            oledRgb(
-                (255 * 0.90 + cr * 0.10).toInt().coerceIn(0, 255),
-                (255 * 0.90 + cg * 0.10).toInt().coerceIn(0, 255),
-                (255 * 0.90 + cb * 0.10).toInt().coerceIn(0, 255)
-            )
-        } else {
-            oledRgb(
-                (cr * 0.16).toInt().coerceIn(0, 255),
-                (cg * 0.16).toInt().coerceIn(0, 255),
-                (cb * 0.16).toInt().coerceIn(0, 255)
-            )
-        }
-        val border = if (isLight) {
-            oledRgb(
-                (255 * 0.75 + cr * 0.25).toInt().coerceIn(0, 255),
-                (255 * 0.75 + cg * 0.25).toInt().coerceIn(0, 255),
-                (255 * 0.75 + cb * 0.25).toInt().coerceIn(0, 255)
-            )
-        } else {
-            oledRgb(
-                (cr * 0.36).toInt().coerceIn(0, 255),
-                (cg * 0.36).toInt().coerceIn(0, 255),
-                (cb * 0.36).toInt().coerceIn(0, 255)
-            )
-        }
-
-        return CockpitTheme(
-            id = AppSettings.THEME_CUSTOM,
-            name = "Custom RGB",
-            displayName = "Custom RGB",
-            isLight = isLight,
-            backgroundColor = surface.backgroundColor,
-            surfaceColor = surface.surfaceColor,
-            cardColor = surface.cardColor,
-            cardBorderColor = surface.cardBorderColor,
-            textPrimaryColor = surface.textPrimaryColor,
-            textSecondaryColor = surface.textSecondaryColor,
-            textTertiaryColor = surface.textTertiaryColor,
-            primaryColor = customColor,
-            onPrimaryColor = onPrimary,
-            accentColor = accentColor,
-            subtleColor = subtle,
-            borderColor = border
-        )
     }
 }

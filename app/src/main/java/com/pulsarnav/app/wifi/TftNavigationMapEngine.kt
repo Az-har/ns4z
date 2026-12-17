@@ -101,7 +101,6 @@ data class ActiveRoutePlan(
     val steps: List<RouteStepPlan>,
     val totalDistanceMeters: Double,
     val totalDurationSeconds: Double,
-    val createdAtMs: Long = System.currentTimeMillis(),
     val normMercatorX: DoubleArray = DoubleArray(polyline.size) { i ->
         TftMapMathAndParser.lngToNormX(polyline[i].lng)
     },
@@ -208,6 +207,23 @@ data class ResolvedHeadingUpdate(
 object TftMapMathAndParser {
 
     private const val EARTH_RADIUS_M = 6_371_000.0
+    private val REGEX_URL = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
+    private val REGEX_MAPS_PLACE = Regex("""/maps/place/([^/@?]+)""", RegexOption.IGNORE_CASE)
+    private val REGEX_MAPS_SEARCH = Regex("""/maps/search/([^/@?]+)""", RegexOption.IGNORE_CASE)
+    private val REGEX_BANG_PIN = Regex("""!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)""")
+    private val REGEX_AT_COORDS = Regex("""@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)""")
+    private val REGEX_HIGHWAY_ROAD = Regex("""\b(nh|sh|ah|ne|omr|ecr|highway|expressway|bypass|ring|trunk|salai|arterial|main rd|main road)\b""")
+    private val REGEX_NON_ALNUM = Regex("""[^a-z0-9\s]""")
+    private val REGEX_WHITESPACE = Regex("""\s+""")
+    private val REGEX_REPEAT_ALPHA = Regex("""([a-z])\1+""")
+    private val REGEX_TECHOPARK = Regex("""(?i)\btechopark\b""")
+    private val REGEX_TECHNOPARK = Regex("""(?i)\btechnopark\b""")
+    private val REGEX_TECKPARK = Regex("""(?i)\bteckpark\b""")
+    private val REGEX_NALLUR = Regex("""(?i)\bnallur\b""")
+    private val REGEX_DOUBLE_L = Regex("""(?i)ll""")
+    private val REGEX_SHARED_ROUTE = Regex("""(?i)(?:shared route\s+)?from\s+.*?\s+to\s+([^.\n\r]+?)(?:\s+via\b|[.\n\r]|$)""")
+    private val REGEX_LAT_LNG = Regex("""^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*\(.*\))?\s*$""")
+    private val REGEX_PAREN_LABEL = Regex("""\(([^)]+)\)""")
     private const val ARRIVAL_THRESHOLD_M = 25.0
     const val OFF_ROUTE_REROUTE_THRESHOLD_M = 35.0
     private const val HEADING_ANCHOR_STEP_M = 6.0
@@ -398,8 +414,8 @@ object TftMapMathAndParser {
         state.fixElapsedMs = elapsedMs
     }
 
-    fun stepFollow(state: FollowMotionState, dtSec: Float, nowElapsedMs: Long): Pair<Double, Double> {
-        if (!state.hasFix) return 0.0 to 0.0
+    fun stepFollowInPlace(state: FollowMotionState, dtSec: Float, nowElapsedMs: Long) {
+        if (!state.hasFix) return
         val dt = dtSec.coerceIn(0f, 0.25f).toDouble()
         val ageMs = nowElapsedMs - state.fixElapsedMs
         if (state.speedMps > 0.5f && ageMs in 0L..FOLLOW_FRESH_MS) {
@@ -416,6 +432,11 @@ object TftMapMathAndParser {
             state.corrLatDeg *= (1.0 - k)
             state.corrLngDeg *= (1.0 - k)
         }
+    }
+
+    fun stepFollow(state: FollowMotionState, dtSec: Float, nowElapsedMs: Long): Pair<Double, Double> {
+        if (!state.hasFix) return 0.0 to 0.0
+        stepFollowInPlace(state, dtSec, nowElapsedMs)
         return state.lat to state.lng
     }
 
@@ -566,7 +587,7 @@ object TftMapMathAndParser {
         val text = rawText?.trim() ?: return null
         if (text.isBlank()) return null
 
-        val urlMatch = Regex("""https?://\S+""", RegexOption.IGNORE_CASE).find(text)?.value
+        val urlMatch = REGEX_URL.find(text)?.value
             ?.trimEnd(',', '.', ')', ']')
         if (urlMatch != null) {
             val lower = urlMatch.lowercase(Locale.ROOT)
@@ -627,18 +648,18 @@ object TftMapMathAndParser {
     }
 
     fun parseGoogleMapsUrl(url: String): ParsedMapTarget? {
-        val placeLabel = Regex("""/maps/place/([^/@?]+)""", RegexOption.IGNORE_CASE)
+        val placeLabel = REGEX_MAPS_PLACE
             .find(url)?.groupValues?.getOrNull(1)
             ?.let { safeUrlDecode(it.replace('+', ' ')).trim() }
             ?.takeIf { it.isNotBlank() }
 
-        val searchLabel = Regex("""/maps/search/([^/@?]+)""", RegexOption.IGNORE_CASE)
+        val searchLabel = REGEX_MAPS_SEARCH
             .find(url)?.groupValues?.getOrNull(1)
             ?.let { safeUrlDecode(it.replace('+', ' ')).trim() }
             ?.takeIf { it.isNotBlank() }
 
         // Exact pin coordinates inside Google Maps URL data blocks: last !3d<lat>!4d<lng> is destination on routes/places.
-        val bangPin = Regex("""!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)""").findAll(url).lastOrNull()
+        val bangPin = REGEX_BANG_PIN.findAll(url).lastOrNull()
         if (bangPin != null) {
             val la = bangPin.groupValues[1].toDoubleOrNull()
             val ln = bangPin.groupValues[2].toDoubleOrNull()
@@ -681,7 +702,7 @@ object TftMapMathAndParser {
         }
 
         // Viewport center @lat,lng (only fallback when no explicit search/dir target exists)
-        val atCoords = Regex("""@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)""").find(url)
+        val atCoords = REGEX_AT_COORDS.find(url)
         if (atCoords != null) {
             val la = atCoords.groupValues[1].toDoubleOrNull()
             val ln = atCoords.groupValues[2].toDoubleOrNull()
@@ -800,7 +821,7 @@ object TftMapMathAndParser {
                         turnCount++
                     }
                     val combined = "$ref $name".lowercase(Locale.ROOT)
-                    if (ref.isNotBlank() || Regex("""\b(nh|sh|ah|ne|omr|ecr|highway|expressway|bypass|ring|trunk|salai|arterial|main rd|main road)\b""").containsMatchIn(combined)) {
+                    if (ref.isNotBlank() || REGEX_HIGHWAY_ROAD.containsMatchIn(combined)) {
                         arterialDist += d
                     } else if (name.isBlank()) {
                         unnamedDist += d
@@ -1261,12 +1282,12 @@ object TftMapMathAndParser {
 
     private fun tokenizeForMatch(text: String): List<String> =
         text.lowercase(Locale.ROOT)
-            .replace(Regex("""[^a-z0-9\s]"""), " ")
-            .split(Regex("""\s+"""))
+            .replace(REGEX_NON_ALNUM, " ")
+            .split(REGEX_WHITESPACE)
             .filter { it.length >= 2 }
 
     private fun squashRepeats(token: String): String =
-        token.replace(Regex("""([a-z])\1+"""), "$1")
+        token.replace(REGEX_REPEAT_ALPHA, "$1")
 
     private fun editDistance(a: String, b: String): Int {
         if (a == b) return 0
@@ -1286,19 +1307,19 @@ object TftMapMathAndParser {
     }
 
     fun buildSearchQueryVariants(rawQuery: String): List<String> {
-        val cleaned = rawQuery.trim().replace(Regex("""\s+"""), " ")
+        val cleaned = rawQuery.trim().replace(REGEX_WHITESPACE, " ")
         if (cleaned.length < 3) return emptyList()
         val variants = LinkedHashSet<String>()
         variants.add(cleaned)
 
         // Common glued/transliterated tech-park / Indian locality typos (e.g. techopark -> techno park, navallur -> navalur).
         val expanded = cleaned
-            .replace(Regex("""(?i)\btechopark\b"""), "techno park")
-            .replace(Regex("""(?i)\btechnopark\b"""), "techno park")
-            .replace(Regex("""(?i)\bteckpark\b"""), "tech park")
-            .replace(Regex("""(?i)\bnallur\b"""), "navalur")
-            .replace(Regex("""(?i)ll"""), "l")
-            .replace(Regex("""\s+"""), " ")
+            .replace(REGEX_TECHOPARK, "techno park")
+            .replace(REGEX_TECHNOPARK, "techno park")
+            .replace(REGEX_TECKPARK, "tech park")
+            .replace(REGEX_NALLUR, "navalur")
+            .replace(REGEX_DOUBLE_L, "l")
+            .replace(REGEX_WHITESPACE, " ")
             .trim()
         if (expanded.isNotBlank()) variants.add(expanded)
 
@@ -1393,7 +1414,7 @@ object TftMapMathAndParser {
     }
 
     private fun extractLabelAroundUrl(fullText: String, url: String): String? {
-        val routeMatch = Regex("""(?i)(?:shared route\s+)?from\s+.*?\s+to\s+([^.\n\r]+?)(?:\s+via\b|[.\n\r]|$)""").find(fullText)
+        val routeMatch = REGEX_SHARED_ROUTE.find(fullText)
         if (routeMatch != null) {
             val dest = routeMatch.groupValues[1].trim()
             if (dest.length in 2..48) return dest
@@ -1426,7 +1447,7 @@ object TftMapMathAndParser {
     }
 
     private fun parseLatLngPair(raw: String): Pair<Double, Double>? {
-        val m = Regex("""^\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?:\s*\(.*\))?\s*$""").find(raw) ?: return null
+        val m = REGEX_LAT_LNG.find(raw) ?: return null
         val la = m.groupValues[1].toDoubleOrNull() ?: return null
         val ln = m.groupValues[2].toDoubleOrNull() ?: return null
         if (!NavigationIntentLauncher.hasValidCoordinates(la, ln)) return null
@@ -1434,7 +1455,7 @@ object TftMapMathAndParser {
     }
 
     private fun cleanLabelFromQuery(raw: String): String? {
-        val paren = Regex("""\(([^)]+)\)""").find(raw)?.groupValues?.getOrNull(1)?.trim()
+        val paren = REGEX_PAREN_LABEL.find(raw)?.groupValues?.getOrNull(1)?.trim()
         if (!paren.isNullOrBlank()) return paren.take(48)
         if (parseLatLngPair(raw) != null) return null
         return raw.trim().takeIf { it.isNotBlank() }?.take(48)
@@ -1785,6 +1806,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     @Volatile private var headingAnchorTimestampMs = 0L
     private val followState = FollowMotionState()
     @Volatile private var lastFollowStepElapsedMs = 0L
+    @Volatile private var lastFixLogElapsedMs = 0L
+    private val tileReadyCallback: () -> Unit = { onMapInvalidated?.invoke() }
 
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
@@ -2010,22 +2033,25 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             }
         }
 
-        DebugLogRepository.logRateLimited(
-            key = "livemap_gps_fix",
-            minIntervalMs = 15_000L,
-            category = DebugCategory.MAPS,
-            tag = "LiveMap",
-            summary = String.format(
-                Locale.US,
-                "Fix(%s): %.1f km/h • brg=%.0f° • hasBrg=%s • brgAcc=%.0f° • acc=%.0fm",
-                loc.provider ?: "?",
-                speedKmh,
-                lastGpsFixBearingDeg,
-                loc.hasBearing(),
-                brgAccDeg,
-                if (loc.hasAccuracy()) loc.accuracy else -1f
+        if (nowElapsedMs - lastFixLogElapsedMs >= 15_000L) {
+            lastFixLogElapsedMs = nowElapsedMs
+            DebugLogRepository.logRateLimited(
+                key = "livemap_gps_fix",
+                minIntervalMs = 15_000L,
+                category = DebugCategory.MAPS,
+                tag = "LiveMap",
+                summary = String.format(
+                    Locale.US,
+                    "Fix(%s): %.1f km/h • brg=%.0f° • hasBrg=%s • brgAcc=%.0f° • acc=%.0fm",
+                    loc.provider ?: "?",
+                    speedKmh,
+                    lastGpsFixBearingDeg,
+                    loc.hasBearing(),
+                    brgAccDeg,
+                    if (loc.hasAccuracy()) loc.accuracy else -1f
+                )
             )
-        )
+        }
 
         val pending = pendingRouteTarget
         val route = activeRoutePlan
@@ -2888,7 +2914,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         val camLat: Double
         val camLng: Double
         if (state.hasGpsFix) {
-            val smoothed = synchronized(followState) {
+            synchronized(followState) {
                 val dtStepSec = if (lastFollowStepElapsedMs > 0L) {
                     ((now - lastFollowStepElapsedMs) / 1000f).coerceIn(0f, 0.2f)
                 } else {
@@ -2896,13 +2922,14 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 }
                 lastFollowStepElapsedMs = now
                 if (followState.hasFix) {
-                    TftMapMathAndParser.stepFollow(followState, dtStepSec, now)
+                    TftMapMathAndParser.stepFollowInPlace(followState, dtStepSec, now)
+                    camLat = followState.lat
+                    camLng = followState.lng
                 } else {
-                    state.lat to state.lng
+                    camLat = state.lat
+                    camLng = state.lng
                 }
             }
-            camLat = smoothed.first
-            camLng = smoothed.second
         } else {
             camLat = state.previewLat ?: state.lat
             camLng = state.previewLng ?: state.lng
@@ -3015,9 +3042,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         var anyTileMissing = false
         for (ty in minTy..maxTy) {
             for (tx in minTx..maxTx) {
-                val bmp = tileCache.getOrRequestTile(zoom, tx, ty) {
-                    onMapInvalidated?.invoke()
-                }
+                val bmp = tileCache.getOrRequestTile(zoom, tx, ty, tileReadyCallback)
                 val dx = (tx * 256.0 - centerWx).toFloat()
                 val dy = (ty * 256.0 - centerWy).toFloat()
                 if (bmp != null && !bmp.isRecycled) {

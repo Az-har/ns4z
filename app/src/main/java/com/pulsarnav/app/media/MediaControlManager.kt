@@ -64,58 +64,12 @@ class MediaControlManager private constructor(private val context: Context) {
         val userChangePlaylistCounter: Int
     )
 
-    private var lastShortPressTimeMs = 0L
-    private var pendingPlayPauseJob: kotlinx.coroutines.Job? = null
     private var clearBannerJob: kotlinx.coroutines.Job? = null
     private val recentTrackTitles = ArrayDeque<String>()
     private var playlistChangeCounter = 0
     private var lastSelectTrackTimeMs = 0L
-
-    @Synchronized
-    fun handleHandlebarButton(isLongPress: Boolean): Boolean {
-        if (!AppSettings.getInstance(context).isMediaControlEnabled) {
-            return false
-        }
-
-        val now = SystemClock.uptimeMillis()
-
-        if (isLongPress) {
-            // Check if this long press was preceded by a short press within 1000ms ("Press then Long Press")
-            val elapsedSinceShort = now - lastShortPressTimeMs
-            if (lastShortPressTimeMs > 0L && elapsedSinceShort in 0..1000) {
-                // Cancel pending Play/Pause
-                pendingPlayPauseJob?.cancel()
-                pendingPlayPauseJob = null
-                lastShortPressTimeMs = 0L
-
-                // Trigger Previous Song
-                sendMediaKey(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                _lastMediaEvent.value = "⏮ Previous Track"
-                clearBannerAfterDelay()
-                return true
-            }
-
-            // Normal Long Press -> Next Track
-            pendingPlayPauseJob?.cancel()
-            pendingPlayPauseJob = null
-            lastShortPressTimeMs = 0L
-            sendMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT)
-            _lastMediaEvent.value = "⏭ Next Track"
-            clearBannerAfterDelay()
-            return true
-        } else {
-            // Short Press: queue Play/Pause with a 400ms window to detect "press then long press"
-            lastShortPressTimeMs = now
-            pendingPlayPauseJob?.cancel()
-            pendingPlayPauseJob = scope.launch {
-                delay(400)
-                sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                _lastMediaEvent.value = "⏯ Play / Pause"
-                clearBannerAfterDelay()
-            }
-            return true
-        }
-    }
+    @Volatile private var cachedMediaSnapshot = MediaMetadataSnapshot()
+    @Volatile private var cachedMediaSnapshotElapsedMs = 0L
 
     fun dispatchPlay(): Boolean =
         dispatchExplicitMediaAction(KeyEvent.KEYCODE_MEDIA_PLAY, "▶ Play")
@@ -137,6 +91,7 @@ class MediaControlManager private constructor(private val context: Context) {
             return false
         }
         sendMediaKey(keyCode)
+        cachedMediaSnapshotElapsedMs = 0L
         _lastMediaEvent.value = banner
         clearBannerAfterDelay()
         return true
@@ -183,7 +138,16 @@ class MediaControlManager private constructor(private val context: Context) {
     }
 
     fun getActiveMediaSnapshot(): MediaMetadataSnapshot {
-        val controller = findPreferredController() ?: return MediaMetadataSnapshot()
+        val nowMs = SystemClock.elapsedRealtime()
+        if (cachedMediaSnapshotElapsedMs > 0L && nowMs - cachedMediaSnapshotElapsedMs < 600L) {
+            return cachedMediaSnapshot
+        }
+        val controller = findPreferredController() ?: run {
+            val empty = MediaMetadataSnapshot()
+            cachedMediaSnapshot = empty
+            cachedMediaSnapshotElapsedMs = nowMs
+            return empty
+        }
         val metadata = controller.metadata
         val artist = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
             ?: metadata?.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
@@ -200,7 +164,7 @@ class MediaControlManager private constructor(private val context: Context) {
         }
         val elapsedSec = if (pb != null && pb.position >= 0L) {
             val deltaMs = if (playStatus == 2 && pb.lastPositionUpdateTime > 0L) {
-                ((SystemClock.elapsedRealtime() - pb.lastPositionUpdateTime) * pb.playbackSpeed).toLong().coerceAtLeast(0L)
+                ((nowMs - pb.lastPositionUpdateTime) * pb.playbackSpeed).toLong().coerceAtLeast(0L)
             } else {
                 0L
             }
@@ -220,7 +184,10 @@ class MediaControlManager private constructor(private val context: Context) {
             elapsedSeconds = elapsedSec,
             durationSeconds = durationSec,
             playStatus = playStatus
-        )
+        ).also { snap ->
+            cachedMediaSnapshot = snap
+            cachedMediaSnapshotElapsedMs = nowMs
+        }
     }
 
     @Synchronized

@@ -73,8 +73,8 @@ object EmergencySosMessenger {
     }
 
     fun formatCoordinatesSummary(lat: Double?, lng: Double?): String? {
-        if (!isValidCoordinates(lat, lng)) return null
-        return String.format(Locale.US, "%.5f, %.5f", lat!!, lng!!)
+        if (lat == null || lng == null || !com.pulsarnav.app.navigation.NavigationIntentLauncher.hasValidCoordinates(lat, lng)) return null
+        return String.format(Locale.US, "%.5f, %.5f", lat, lng)
     }
 
     fun isDebounced(previousSentMs: Long, nowMs: Long): Boolean {
@@ -97,7 +97,7 @@ object EmergencySosMessenger {
         val lines = mutableListOf<String>()
         lines.add("SOS ALERT! $who needs help.")
 
-        if (isValidCoordinates(lat, lng)) {
+        if (lat != null && lng != null && com.pulsarnav.app.navigation.NavigationIntentLauncher.hasValidCoordinates(lat, lng)) {
             val accTag = accuracyMeters?.takeIf { it > 0f && it <= 5000f }
                 ?.let { " (~${it.toInt()}m)" }
                 ?: ""
@@ -106,8 +106,8 @@ object EmergencySosMessenger {
                     Locale.US,
                     "Location%s: https://maps.google.com/?q=%.6f,%.6f",
                     accTag,
-                    lat!!,
-                    lng!!
+                    lat,
+                    lng
                 )
             )
         } else {
@@ -172,7 +172,7 @@ object EmergencySosMessenger {
             } catch (_: Exception) {
                 null
             } ?: continue
-            if (!isValidCoordinates(loc.latitude, loc.longitude)) continue
+            if (!com.pulsarnav.app.navigation.NavigationIntentLauncher.hasValidCoordinates(loc.latitude, loc.longitude)) continue
             val currentBest = best
             if (currentBest == null || loc.time > currentBest.time + 5_000L ||
                 (kotlin.math.abs(loc.time - currentBest.time) <= 5_000L && loc.accuracy < currentBest.accuracy)
@@ -275,13 +275,6 @@ object EmergencySosMessenger {
         } catch (_: Exception) {
             false
         }
-    }
-
-    private fun isValidCoordinates(lat: Double?, lng: Double?): Boolean {
-        if (lat == null || lng == null) return false
-        if (lat.isNaN() || lng.isNaN()) return false
-        if (lat == 0.0 && lng == 0.0) return false
-        return lat in -90.0..90.0 && lng in -180.0..180.0
     }
 
     @Suppress("DEPRECATION")

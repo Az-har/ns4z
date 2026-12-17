@@ -301,7 +301,7 @@ class MaintenanceManager private constructor(private val context: Context) {
 
     private fun decayFuelAfterDistance(km: Double) {
         if (km <= 0.0) return
-        val settings = AppSettings(context)
+        val settings = AppSettings.getInstance(context)
         val currentLiters = settings.fuelLevelLiters
         if (currentLiters <= 0f) return
         val model = settings.getActiveBikeProfile()

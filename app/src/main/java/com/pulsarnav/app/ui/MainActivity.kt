@@ -1013,10 +1013,10 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun updateBikeInvestmentDisplay() {
+    private fun updateBikeInvestmentDisplay(precomputedServiceSpent: Double? = null) {
         val currency = appSettings.currentCurrencySymbol
         val fuelSpent = fuelLogManager.stats.value.totalSpentInr
-        val serviceSpent = maintenanceManager.getTotalServiceCost()
+        val serviceSpent = precomputedServiceSpent ?: maintenanceManager.getTotalServiceCost()
         val totalSpent = fuelSpent + serviceSpent
         val entries = fuelLogManager.entries.value
 
@@ -1035,7 +1035,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun updateServiceHistorySummary() {
         val records = maintenanceManager.getServiceHistory()
-        val totalServiceSpent = maintenanceManager.getTotalServiceCost()
+        val totalServiceSpent = records.sumOf { it.getNumericCost() }
         val currency = appSettings.currentCurrencySymbol
         val serviceInterval = MaintenanceManager.SERVICE_INTERVAL_KM
 
@@ -1064,7 +1064,7 @@ class MainActivity : AppCompatActivity() {
         binding.tabSupport.tvSupportChainRemaining.text = String.format(Locale.US, "Chain Lube: %.0f km left", maint.chainLubeRemainingKm.coerceAtLeast(0.0))
         binding.tabSupport.tvSupportServiceStatusPill.text = String.format(Locale.US, "%,.0f km Cycle", serviceInterval)
 
-        updateBikeInvestmentDisplay()
+        updateBikeInvestmentDisplay(totalServiceSpent)
     }
 
     @SuppressLint("InflateParams")
@@ -3136,10 +3136,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun getThemeDefinition(themeKey: String, isLightMode: Boolean? = null): CockpitTheme {
         val isLight = isLightMode ?: if (::appSettings.isInitialized) !appSettings.isDarkMode else false
-        val r = if (::appSettings.isInitialized) appSettings.customAccentRed else 158
-        val g = if (::appSettings.isInitialized) appSettings.customAccentGreen else 27
-        val b = if (::appSettings.isInitialized) appSettings.customAccentBlue else 50
-        return CockpitThemePalette.getThemeDefinition(themeKey, isLight, r, g, b)
+        return CockpitThemePalette.getThemeDefinition(themeKey, isLight)
     }
 
     private fun setupThemeSelector() {
@@ -7182,8 +7179,10 @@ class MainActivity : AppCompatActivity() {
                 return
             }
             searchJob = lifecycleScope.launch {
-                val recents = TftMapMathAndParser.parseRecentDests(appSettings.navV2RecentDestsJson)
                 if (q.length < 2) {
+                    val recents = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        TftMapMathAndParser.parseRecentDests(appSettings.navV2RecentDestsJson)
+                    }
                     val quick = mapEngine.searchPlaces(q, savedQuickPlaces, recents, limit = 5)
                     pbSearch?.visibility = View.GONE
                     renderSuggestionRows(quick)
@@ -7191,6 +7190,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 pbSearch?.visibility = View.VISIBLE
                 kotlinx.coroutines.delay(280L)
+                val recents = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    TftMapMathAndParser.parseRecentDests(appSettings.navV2RecentDestsJson)
+                }
                 val results = mapEngine.searchPlaces(q, savedQuickPlaces, recents, limit = 6)
                 pbSearch?.visibility = View.GONE
                 if (dialog.isShowing && etInput.text.toString().trim() == q) {

@@ -526,15 +526,8 @@ class TftNavV2Controller(private val context: Context) {
             }
         }
 
-        internal fun haversineMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-            val dLat = Math.toRadians(lat2 - lat1)
-            val dLng = Math.toRadians(lng2 - lng1)
-            val rLat1 = Math.toRadians(lat1)
-            val rLat2 = Math.toRadians(lat2)
-            val a = sin(dLat / 2).pow(2) + cos(rLat1) * cos(rLat2) * sin(dLng / 2).pow(2)
-            val c = 2 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
-            return EARTH_RADIUS_M * c
-        }
+        internal fun haversineMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double =
+            TftMapMathAndParser.haversineMeters(lat1, lng1, lat2, lng2)
 
         internal fun estimateEtaForDistanceMeters(meters: Double, routeMode: NavV2RouteMode): String {
             val avgSpeedKmh = when (routeMode) {

@@ -82,10 +82,8 @@ class AppSettings(context: Context) {
         const val KEY_TFT_WIFI_PASSPHRASE = "tft_wifi_passphrase"
         const val KEY_TFT_MIRROR_MODE = "tft_mirror_mode"
         const val KEY_PRIMARY_NAV_MODE = "primary_nav_mode"
-        const val KEY_TFT_CAST_LAYOUT = "tft_cast_layout"
         const val KEY_TFT_CAST_LAYOUT_V2 = "tft_cast_layout_v2"
         const val KEY_TFT_CAST_AUTO_OPEN_MAPS = "tft_cast_auto_open_maps"
-        const val KEY_TFT_CAST_ALIGN_LEFT = "tft_cast_align_left"
         const val KEY_TFT_CAST_ALIGN_LEFT_V2 = "tft_cast_align_left_v2"
         const val KEY_TFT_CAST_FORCE_LANDSCAPE = "tft_cast_force_landscape_v2"
         const val KEY_TFT_MAP_ZOOM = "tft_map_zoom"
@@ -122,12 +120,6 @@ class AppSettings(context: Context) {
         const val KEY_NAV_V2_RECENT_DESTS_JSON = "nav_v2_recent_dests_json"
 
         const val THEME_WINE_RED = "wine_red"
-        const val THEME_AMOLED = "amoled"
-        const val THEME_STEALTH = "stealth"
-        const val THEME_AMBER = "amber"
-        const val THEME_MINT = "mint"
-        const val THEME_BLUE = "blue"
-        const val THEME_CUSTOM = "custom"
 
         const val KEY_CUSTOM_ACCENT_RED = "custom_accent_red"
         const val KEY_CUSTOM_ACCENT_GREEN = "custom_accent_green"
@@ -386,16 +378,6 @@ class AppSettings(context: Context) {
         set(value) {
             prefs.edit().putInt(KEY_CUSTOM_ACCENT_BLUE, value.coerceIn(0, 255)).apply()
         }
-
-    fun setCustomAccentRgb(red: Int, green: Int, blue: Int) {
-        prefs.edit()
-            .putInt(KEY_CUSTOM_ACCENT_RED, red.coerceIn(0, 255))
-            .putInt(KEY_CUSTOM_ACCENT_GREEN, green.coerceIn(0, 255))
-            .putInt(KEY_CUSTOM_ACCENT_BLUE, blue.coerceIn(0, 255))
-            .apply()
-    }
-
-    fun getCustomAccentColor(): Int = android.graphics.Color.rgb(customAccentRed, customAccentGreen, customAccentBlue)
 
     var isDarkMode: Boolean
         get() = getSafeBoolean(KEY_DARK_MODE, true)
