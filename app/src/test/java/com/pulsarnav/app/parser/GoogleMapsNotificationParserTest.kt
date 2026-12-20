@@ -162,4 +162,36 @@ class GoogleMapsNotificationParserTest {
         assertTrue(summaryOnly.etaHour in 1..12)
         assertTrue(summaryOnly.etaMinute in 0..59)
     }
+
+    @Test
+    fun parse_handlesDottedPmRejectsZeroAmAndExtractsNonEtaTextDistance() {
+        val dottedPm = GoogleMapsNotificationParser.parse(
+            title = "Turn right onto MG Rd",
+            text = "300 m • Turn right",
+            subtext = "1:45 p.m."
+        )
+        assertNotNull(dottedPm)
+        assertEquals(300, dottedPm!!.distanceMeters)
+        assertEquals(1, dottedPm.etaHour)
+        assertEquals(45, dottedPm.etaMinute)
+        assertEquals(false, dottedPm.etaIsAm)
+
+        val etaAndDist = GoogleMapsNotificationParser.parse(
+            title = "MG Rd",
+            text = "In 2 min, 400 m",
+            subtext = "0:30 AM"
+        )
+        assertNotNull(etaAndDist)
+        assertEquals(400, etaAndDist!!.distanceMeters)
+
+        val noDistHeadToward = GoogleMapsNotificationParser.parse(
+            title = "Head toward Your Destination",
+            text = "12.5 km • 25 min",
+            subtext = "1:23:45"
+        )
+        assertNotNull(noDistHeadToward)
+        assertEquals(0, noDistHeadToward!!.distanceMeters)
+        assertEquals(Maneuver.STRAIGHT, noDistHeadToward.maneuver)
+        assertEquals("", noDistHeadToward.rawDistanceText)
+    }
 }

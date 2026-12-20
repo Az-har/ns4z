@@ -491,6 +491,9 @@ object TftMapMathAndParser {
             return null
         }
         val total = cum.last()
+        if (!cumMeters.isFinite() || !total.isFinite() || total < 0.0) {
+            return null
+        }
         val clamped = cumMeters.coerceIn(0.0, total)
         var lo = 0
         var hi = cum.lastIndex - 1
@@ -1505,6 +1508,7 @@ class OsmTileCache(private val context: Context) {
         tileY: Int,
         onTileLoaded: () -> Unit
     ): Bitmap? {
+        if (zoom !in 0..30) return null
         val n = 1 shl zoom
         if (tileY < 0 || tileY >= n) return null
         val wrappedX = ((tileX % n) + n) % n
@@ -1520,7 +1524,6 @@ class OsmTileCache(private val context: Context) {
 
         if (inFlight.add(key)) {
             val file = File(diskDir, "$key.png")
-            val hasCachedFile = file.exists() && file.length() > 100L
             val finishLoad: (Bitmap?) -> Unit = { decoded ->
                 if (decoded != null) {
                     failedTiles.remove(key)
@@ -1528,54 +1531,74 @@ class OsmTileCache(private val context: Context) {
                     onTileLoaded()
                 }
             }
-            if (hasCachedFile) {
+            try {
                 diskExecutor.execute {
-                    var needsFetch = false
+                    var handedOff = false
                     try {
-                        val decodeOpts = decodeOptionsThreadLocal.get() ?: BitmapFactory.Options().apply {
-                            inPreferredConfig = Bitmap.Config.RGB_565
-                        }
-                        val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
-                        if (decoded != null) {
-                            finishLoad(decoded)
-                        } else {
-                            // Remove corrupt cache file and fall through to network fetch.
-                            val removedLen = file.length()
-                            if (file.delete() && approxDiskBytes.get() >= 0L) {
-                                approxDiskBytes.addAndGet(-removedLen)
+                        val hasCachedFile = file.exists() && file.length() > 100L
+                        if (hasCachedFile) {
+                            val decodeOpts = decodeOptionsThreadLocal.get() ?: BitmapFactory.Options().apply {
+                                inPreferredConfig = Bitmap.Config.RGB_565
                             }
-                            needsFetch = true
+                            val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+                            if (decoded != null) {
+                                finishLoad(decoded)
+                            } else {
+                                deleteCorruptTileFile(file)
+                                handedOff = dispatchFetch(key, zoom, wrappedX, tileY, file, finishLoad)
+                            }
+                        } else {
+                            handedOff = dispatchFetch(key, zoom, wrappedX, tileY, file, finishLoad)
                         }
                     } catch (_: Exception) {
-                        needsFetch = true
+                        deleteCorruptTileFile(file)
+                        handedOff = dispatchFetch(key, zoom, wrappedX, tileY, file, finishLoad)
                     } finally {
-                        if (!needsFetch) {
+                        if (!handedOff) {
                             inFlight.remove(key)
                         }
                     }
-                    if (needsFetch) {
-                        fetchExecutor.execute {
-                            try {
-                                finishLoad(fetchAndCacheTile(key, zoom, wrappedX, tileY, file))
-                            } catch (_: Exception) {
-                            } finally {
-                                inFlight.remove(key)
-                            }
-                        }
-                    }
                 }
-            } else {
-                fetchExecutor.execute {
-                    try {
-                        finishLoad(fetchAndCacheTile(key, zoom, wrappedX, tileY, file))
-                    } catch (_: Exception) {
-                    } finally {
-                        inFlight.remove(key)
-                    }
-                }
+            } catch (_: Throwable) {
+                inFlight.remove(key)
             }
         }
         return null
+    }
+
+    private fun deleteCorruptTileFile(file: File) {
+        try {
+            val removedLen = file.length()
+            if (file.delete()) {
+                approxDiskBytes.updateAndGet { cur ->
+                    if (cur < 0L) cur else (cur - removedLen).coerceAtLeast(0L)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun dispatchFetch(
+        key: String,
+        zoom: Int,
+        wrappedX: Int,
+        tileY: Int,
+        file: File,
+        finishLoad: (Bitmap?) -> Unit
+    ): Boolean {
+        return try {
+            fetchExecutor.execute {
+                try {
+                    finishLoad(fetchAndCacheTile(key, zoom, wrappedX, tileY, file))
+                } catch (_: Exception) {
+                } finally {
+                    inFlight.remove(key)
+                }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun fetchAndCacheTile(
@@ -1619,7 +1642,11 @@ class OsmTileCache(private val context: Context) {
             (5_000L shl (nextAttempts - 1).coerceAtMost(3)).coerceAtMost(60_000L)
         }
         if (failedTiles.size >= 400 && !failedTiles.containsKey(key)) {
-            failedTiles.clear()
+            val victims = failedTiles.entries
+                .sortedBy { it.value.retryAfterElapsedMs }
+                .take(100)
+                .map { it.key }
+            for (v in victims) failedTiles.remove(v)
         }
         failedTiles[key] = TileFailure(
             attempts = nextAttempts,
@@ -1633,11 +1660,11 @@ class OsmTileCache(private val context: Context) {
         try {
             val prevLen = if (target.exists()) target.length() else 0L
             tmp.writeBytes(data)
-            if (target.exists()) target.delete()
-            if (tmp.renameTo(target)) {
-                val cur = approxDiskBytes.get()
-                if (cur >= 0L) {
-                    approxDiskBytes.addAndGet((data.size - prevLen).coerceAtLeast(-cur))
+            val moved = tmp.renameTo(target)
+            if (moved) {
+                val delta = data.size - prevLen
+                approxDiskBytes.updateAndGet { cur ->
+                    if (cur < 0L) cur else (cur + delta).coerceAtLeast(0L)
                 }
             } else {
                 tmp.delete()
@@ -1658,7 +1685,15 @@ class OsmTileCache(private val context: Context) {
         if (now - prev < 30_000L || !lastPruneMs.compareAndSet(prev, now)) return
         synchronized(diskPruneLock) {
             try {
-                val files = diskDir.listFiles() ?: return
+                val staleTmpCutoff = System.currentTimeMillis() - 60_000L
+                val files = diskDir.listFiles()?.filter { f ->
+                    if (f.name.contains(".tmp.")) {
+                        if (f.lastModified() < staleTmpCutoff) f.delete()
+                        false
+                    } else {
+                        true
+                    }
+                } ?: return
                 var totalBytes = files.sumOf { it.length() }
                 if (totalBytes <= 14L * 1024L * 1024L) {
                     approxDiskBytes.set(totalBytes)
@@ -1768,7 +1803,12 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     private var activeRerouteJob: Job? = null
     @Volatile
     private var startRouteJob: Job? = null
+    private val routeCommitLock = Any()
     private val routeRequestSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val legacySearchGeocodeExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "MapSearchGeocodeThread").apply { isDaemon = true }
+    }
+    private val legacySearchGeocodeInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile
     private var offRouteStrikeCount = 0
     private val nominatimLock = Any()
@@ -2014,6 +2054,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     }
 
     private fun onNewLocation(loc: Location, isSeeded: Boolean = false) {
+        if (!loc.latitude.isFinite() || !loc.longitude.isFinite()) return
         val nowElapsedMs = SystemClock.elapsedRealtime()
         val provider = loc.provider ?: ""
         val isNetworkProvider = provider == LocationManager.NETWORK_PROVIDER
@@ -2138,18 +2179,27 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             )
         }
 
-        val pending = pendingRouteTarget
-        val route = activeRoutePlan
+        val (pending, route, pendingSeq) = synchronized(routeCommitLock) {
+            val r = activeRoutePlan
+            val p = if (r == null) pendingRouteTarget else null
+            if (p != null) {
+                pendingRouteTarget = null
+                startRouteJob?.cancel()
+                Triple(p, r, routeRequestSeq.incrementAndGet())
+            } else {
+                Triple(null, r, routeRequestSeq.get())
+            }
+        }
         if (route == null && pending != null) {
-            pendingRouteTarget = null
             _uiState.update { it.copy(isLoadingRoute = true, statusMessage = "GPS locked — routing...") }
-            scope.launch {
+            startRouteJob = scope.launch {
                 val computed = startRouteWithResult(
                     origin = GeoPoint(loc.latitude, loc.longitude),
                     dest = pending.destination,
-                    label = pending.label
+                    label = pending.label,
+                    reqSeq = pendingSeq
                 )
-                if (computed == null) {
+                if (computed == null && pendingSeq == routeRequestSeq.get()) {
                     _uiState.update {
                         it.copy(
                             isLoadingRoute = false,
@@ -2179,7 +2229,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             pushInternalTbtIfPreferred(snap.nextStep)
             if (snap.arrived) {
                 offRouteStrikeCount = 0
-                activeRoutePlan = null
+                synchronized(routeCommitLock) { activeRoutePlan = null }
                 scheduleArrivalClear()
             } else if (!snap.isRerouteNeeded) {
                 offRouteStrikeCount = 0
@@ -2191,6 +2241,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                     activeRerouteJob?.isActive != true &&
                     now - lastRerouteAttemptMs > REROUTE_COOLDOWN_MS
                 ) {
+                    val rerouteSeq = pendingSeq
                     lastRerouteAttemptMs = now
                     offRouteStrikeCount = 0
                     _uiState.update { it.copy(isRerouting = true, statusMessage = "Rerouting...") }
@@ -2200,7 +2251,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                             val newRoute = computeOsrmRoute(
                                 GeoPoint(loc.latitude, loc.longitude),
                                 route.destination,
-                                route.destinationLabel
+                                route.destinationLabel,
+                                reqSeq = rerouteSeq
                             )
                             if (newRoute != null) {
                                 val newSnap = TftMapMathAndParser.computeRouteProgress(
@@ -2209,15 +2261,28 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                                     lng = loc.longitude,
                                     speedMps = effectiveSpeedMps
                                 )
-                                lastRouteSnapshot = newSnap
-                                pushInternalTbtIfPreferred(newSnap.nextStep)
-                                _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
-                                DebugLogRepository.maps("LiveMap", "Rerouted to ${route.destinationLabel}")
-                            } else {
+                                val applied = synchronized(routeCommitLock) {
+                                    if (rerouteSeq != routeRequestSeq.get()) {
+                                        false
+                                    } else {
+                                        lastRouteSnapshot = newSnap
+                                        true
+                                    }
+                                }
+                                if (applied) {
+                                    pushInternalTbtIfPreferred(newSnap.nextStep)
+                                    _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
+                                    DebugLogRepository.maps("LiveMap", "Rerouted to ${route.destinationLabel}")
+                                }
+                            } else if (rerouteSeq == routeRequestSeq.get()) {
                                 _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
                             }
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
                         } catch (_: Exception) {
-                            _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
+                            if (rerouteSeq == routeRequestSeq.get()) {
+                                _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
+                            }
                         } finally {
                             onMapInvalidated?.invoke()
                         }
@@ -2236,7 +2301,10 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     }
 
     fun triggerManualReroute() {
-        val route = activeRoutePlan ?: return
+        val (route, rerouteSeq) = synchronized(routeCommitLock) {
+            val r = activeRoutePlan ?: return
+            r to routeRequestSeq.get()
+        }
         val currentState = _uiState.value
         if (!currentState.hasGpsFix || !NavigationIntentLauncher.hasValidCoordinates(currentState.lat, currentState.lng)) return
         val now = SystemClock.elapsedRealtime()
@@ -2245,9 +2313,14 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         activeRerouteJob?.cancel()
         _uiState.update { it.copy(isRerouting = true, statusMessage = "Rerouting...") }
         onMapInvalidated?.invoke()
-        activeRerouteJob = scope.launch {
+        val launchedJob = scope.launch {
             try {
-                val newRoute = computeOsrmRoute(GeoPoint(currentState.lat, currentState.lng), route.destination, route.destinationLabel)
+                val newRoute = computeOsrmRoute(
+                    GeoPoint(currentState.lat, currentState.lng),
+                    route.destination,
+                    route.destinationLabel,
+                    reqSeq = rerouteSeq
+                )
                 if (newRoute != null) {
                     val newSnap = TftMapMathAndParser.computeRouteProgress(
                         route = newRoute,
@@ -2255,14 +2328,26 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                         lng = currentState.lng,
                         speedMps = currentState.speedKmh / 3.6f
                     )
-                    lastRouteSnapshot = newSnap
-                    pushInternalTbtIfPreferred(newSnap.nextStep)
+                    val applied = synchronized(routeCommitLock) {
+                        if (rerouteSeq != routeRequestSeq.get()) {
+                            false
+                        } else {
+                            lastRouteSnapshot = newSnap
+                            true
+                        }
+                    }
+                    if (applied) {
+                        pushInternalTbtIfPreferred(newSnap.nextStep)
+                    }
                 }
             } finally {
-                _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
+                if (rerouteSeq == routeRequestSeq.get()) {
+                    _uiState.update { it.copy(isRerouting = false, statusMessage = "") }
+                }
                 onMapInvalidated?.invoke()
             }
         }
+        activeRerouteJob = launchedJob
     }
 
     private fun scheduleArrivalClear() {
@@ -2317,17 +2402,19 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     }
 
     fun clearActiveRoute() {
-        routeRequestSeq.incrementAndGet()
-        startRouteJob?.cancel()
-        startRouteJob = null
-        arrivalClearJob?.cancel()
-        arrivalClearJob = null
-        activeRerouteJob?.cancel()
-        activeRerouteJob = null
-        offRouteStrikeCount = 0
-        pendingRouteTarget = null
-        activeRoutePlan = null
-        lastRouteSnapshot = null
+        synchronized(routeCommitLock) {
+            routeRequestSeq.incrementAndGet()
+            startRouteJob?.cancel()
+            startRouteJob = null
+            arrivalClearJob?.cancel()
+            arrivalClearJob = null
+            activeRerouteJob?.cancel()
+            activeRerouteJob = null
+            offRouteStrikeCount = 0
+            pendingRouteTarget = null
+            activeRoutePlan = null
+            lastRouteSnapshot = null
+        }
         _uiState.update {
             it.copy(
                 routeActive = false,
@@ -2370,11 +2457,15 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             return
         }
         val cleanLabel = label.trim().ifBlank { String.format(Locale.US, "%.4f, %.4f", lat, lng) }.take(48)
-        val reqSeq = routeRequestSeq.incrementAndGet()
-        startRouteJob?.cancel()
-        arrivalClearJob?.cancel()
-        arrivalClearJob = null
-        pendingRouteTarget = null
+        val reqSeq = synchronized(routeCommitLock) {
+            startRouteJob?.cancel()
+            activeRerouteJob?.cancel()
+            activeRerouteJob = null
+            arrivalClearJob?.cancel()
+            arrivalClearJob = null
+            pendingRouteTarget = null
+            routeRequestSeq.incrementAndGet()
+        }
         startLocationTracking()
         _uiState.update {
             it.copy(
@@ -2500,15 +2591,31 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             }
             withTimeoutOrNull(2200L) { deferred.await() }.orEmpty()
         } else {
-            try {
-                @Suppress("DEPRECATION")
-                if (hasOrigin) {
-                    geocoder.getFromLocationName(query, maxResults, loLat, loLng, hiLat, hiLng).orEmpty()
-                } else {
-                    geocoder.getFromLocationName(query, maxResults).orEmpty()
-                }
-            } catch (_: Exception) {
+            if (!legacySearchGeocodeInFlight.compareAndSet(false, true)) {
                 emptyList()
+            } else {
+                val future = legacySearchGeocodeExecutor.submit<List<android.location.Address>> {
+                    try {
+                        @Suppress("DEPRECATION")
+                        if (hasOrigin) {
+                            geocoder.getFromLocationName(query, maxResults, loLat, loLng, hiLat, hiLng).orEmpty()
+                        } else {
+                            geocoder.getFromLocationName(query, maxResults).orEmpty()
+                        }
+                    } catch (_: Exception) {
+                        emptyList()
+                    } finally {
+                        legacySearchGeocodeInFlight.set(false)
+                    }
+                }
+                try {
+                    future.get(2200L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    emptyList()
+                } catch (_: Exception) {
+                    emptyList()
+                }
             }
         }
 
@@ -2566,8 +2673,13 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 lastNominatimCallMs = maxOf(now, nextAllowed)
                 delay
             }
-            if (waitMs > 0L && collected.isEmpty()) {
-                try { Thread.sleep(waitMs) } catch (_: InterruptedException) {}
+            if (waitMs > 0L) {
+                try {
+                    Thread.sleep(waitMs)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return collected
+                }
             }
             val ccParam = if (!hasOrigin) {
                 val country = Locale.getDefault().country.lowercase(Locale.ROOT).takeIf { it.length == 2 }
@@ -2665,11 +2777,15 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             onResult?.invoke(false, "Could not parse destination")
             return
         }
-        val reqSeq = routeRequestSeq.incrementAndGet()
-        startRouteJob?.cancel()
-        arrivalClearJob?.cancel()
-        arrivalClearJob = null
-        pendingRouteTarget = null
+        val reqSeq = synchronized(routeCommitLock) {
+            startRouteJob?.cancel()
+            activeRerouteJob?.cancel()
+            activeRerouteJob = null
+            arrivalClearJob?.cancel()
+            arrivalClearJob = null
+            pendingRouteTarget = null
+            routeRequestSeq.incrementAndGet()
+        }
         startLocationTracking()
         _uiState.update {
             it.copy(
@@ -2806,10 +2922,17 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         reqSeq: Long? = null
     ): RouteProgressSnapshot? {
         val route = computeOsrmRoute(origin, dest, label, reqSeq) ?: return null
-        if (reqSeq != null && reqSeq != routeRequestSeq.get()) return null
         val snap = TftMapMathAndParser.computeRouteProgress(route, origin.lat, origin.lng, 0f)
-        lastRouteSnapshot = snap
-        offRouteStrikeCount = 0
+        val committed = synchronized(routeCommitLock) {
+            if (reqSeq != null && reqSeq != routeRequestSeq.get()) {
+                false
+            } else {
+                lastRouteSnapshot = snap
+                offRouteStrikeCount = 0
+                true
+            }
+        }
+        if (!committed) return null
         if (!hasHeadingLock || _uiState.value.speedKmh < 3.5f) {
             TftMapMathAndParser.initialRouteBearing(route.polyline)?.let { departBearing ->
                 lastGpsFixBearingDeg = departBearing
@@ -2843,10 +2966,17 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         fun isCancelled(): Boolean = reqSeq != null && reqSeq != routeRequestSeq.get()
 
         fun applyRoute(route: ActiveRoutePlan, sourceTag: String): ActiveRoutePlan? {
-            if (isCancelled()) return null
-            arrivalClearJob?.cancel()
-            arrivalClearJob = null
-            activeRoutePlan = route
+            val committed = synchronized(routeCommitLock) {
+                if (isCancelled()) {
+                    false
+                } else {
+                    arrivalClearJob?.cancel()
+                    arrivalClearJob = null
+                    activeRoutePlan = route
+                    true
+                }
+            }
+            if (!committed) return null
             _uiState.update {
                 it.copy(
                     routeActive = true,
@@ -3144,10 +3274,11 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         val worldScale = 256.0 * (1 shl zoom.coerceIn(1, 20))
         val centerWx = TftMapMathAndParser.lngToNormX(centerLng) * worldScale
         val centerWy = TftMapMathAndParser.latToNormY(centerLat) * worldScale
+        val safeBearingDeg = if (bearingDeg.isFinite()) bearingDeg else 0f
         canvas.save()
         canvas.translate(anchorX, anchorY)
-        if (rotateMapByHeading && bearingDeg != 0f) {
-            canvas.rotate(-bearingDeg)
+        if (rotateMapByHeading && safeBearingDeg != 0f) {
+            canvas.rotate(-safeBearingDeg)
         }
 
         // Compute tight inverse-rotated 4-corner frustum bounds around (anchorX, anchorY)
@@ -3157,8 +3288,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         val maxLx: Double
         val minLy: Double
         val maxLy: Double
-        if (rotateMapByHeading && bearingDeg != 0f) {
-            val rad = Math.toRadians(bearingDeg.toDouble())
+        if (rotateMapByHeading && safeBearingDeg != 0f) {
+            val rad = Math.toRadians(safeBearingDeg.toDouble())
             val cosR = cos(rad)
             val sinR = sin(rad)
             val rLeft = -anchorX.toDouble()
@@ -3238,6 +3369,13 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             val cullMaxX = (maxLx + 32.0).toFloat()
             val cullMinY = (minLy - 32.0).toFloat()
             val cullMaxY = (maxLy + 32.0).toFloat()
+            val halfWorld = worldScale * 0.5
+            fun wrapWorldDeltaX(normXVal: Double): Float {
+                var dx = normXVal * worldScale - centerWx
+                if (dx > halfWorld) dx -= worldScale
+                else if (dx < -halfWorld) dx += worldScale
+                return dx.toFloat()
+            }
             val cut = lastRouteSnapshot?.takeIf { !it.arrived }?.let { snap ->
                 TftMapMathAndParser.computeRouteCut(route, snap.matchedCumMeters)
             }
@@ -3245,17 +3383,17 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             var prevY: Float
             val startIdx: Int
             if (cut != null) {
-                prevX = (cut.normX * worldScale - centerWx).toFloat()
+                prevX = wrapWorldDeltaX(cut.normX)
                 prevY = (cut.normY * worldScale - centerWy).toFloat()
                 startIdx = cut.endIndex
             } else {
-                prevX = (normX[0] * worldScale - centerWx).toFloat()
+                prevX = wrapWorldDeltaX(normX[0])
                 prevY = (normY[0] * worldScale - centerWy).toFloat()
                 startIdx = 1
             }
             var connected = false
             for (i in startIdx until normX.size) {
-                val sx = (normX[i] * worldScale - centerWx).toFloat()
+                val sx = wrapWorldDeltaX(normX[i])
                 val sy = (normY[i] * worldScale - centerWy).toFloat()
                 val segVisible = maxOf(prevX, sx) >= cullMinX && minOf(prevX, sx) <= cullMaxX &&
                     maxOf(prevY, sy) >= cullMinY && minOf(prevY, sy) <= cullMaxY
@@ -3276,13 +3414,17 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             canvas.drawPath(routePath, routeCasingPaint)
             canvas.drawPath(routePath, routeFillPaint)
 
-            val dsx = (route.destNormX * worldScale - centerWx).toFloat()
+            val dsx = wrapWorldDeltaX(route.destNormX)
             val dsy = (route.destNormY * worldScale - centerWy).toFloat()
             canvas.drawCircle(dsx, dsy, 11f, markerBorderPaint)
             canvas.drawCircle(dsx, dsy, 9f, destPinPaint)
         } else {
+            val halfWorld = worldScale * 0.5
             pendingRouteTarget?.destination?.let { dest ->
-                val dsx = (TftMapMathAndParser.lngToNormX(dest.lng) * worldScale - centerWx).toFloat()
+                var dx = TftMapMathAndParser.lngToNormX(dest.lng) * worldScale - centerWx
+                if (dx > halfWorld) dx -= worldScale
+                else if (dx < -halfWorld) dx += worldScale
+                val dsx = dx.toFloat()
                 val dsy = (TftMapMathAndParser.latToNormY(dest.lat) * worldScale - centerWy).toFloat()
                 canvas.drawCircle(dsx, dsy, 11f, markerBorderPaint)
                 canvas.drawCircle(dsx, dsy, 9f, destPinPaint)

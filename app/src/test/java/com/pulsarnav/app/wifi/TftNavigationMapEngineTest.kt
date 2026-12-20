@@ -890,4 +890,23 @@ class TftNavigationMapEngineTest {
         assertEquals(5200.0, highwayPick.totalDistanceMeters, 1.0)
         assertTrue(highwayPick.steps.first().streetName.contains("Bypass Highway"))
     }
+
+    @Test
+    fun computeRouteCut_returnsNullForNaNCumMetersAndClampsEndpoints() {
+        val pts = listOf(GeoPoint(12.90, 80.22), GeoPoint(12.91, 80.23))
+        val plan = ActiveRoutePlan(
+            destinationLabel = "Test",
+            destination = pts.last(),
+            origin = pts.first(),
+            polyline = pts,
+            cumulativeMeters = doubleArrayOf(0.0, 1000.0),
+            steps = emptyList(),
+            totalDistanceMeters = 1000.0,
+            totalDurationSeconds = 60.0
+        )
+        assertNull(TftMapMathAndParser.computeRouteCut(plan, Double.NaN))
+        assertEquals(12.90, TftMapMathAndParser.computeRouteCut(plan, -5.0)!!.cutLat, 1e-6)
+        assertEquals(12.905, TftMapMathAndParser.computeRouteCut(plan, 500.0)!!.cutLat, 1e-6)
+        assertEquals(12.91, TftMapMathAndParser.computeRouteCut(plan, 2000.0)!!.cutLat, 1e-6)
+    }
 }

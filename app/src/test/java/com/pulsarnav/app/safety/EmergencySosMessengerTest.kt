@@ -18,6 +18,9 @@ class EmergencySosMessengerTest {
         assertFalse(EmergencySosMessenger.isValidIceRecipient("108", "112"))
         assertFalse(EmergencySosMessenger.isValidIceRecipient("911", "911"))
         assertFalse(EmergencySosMessenger.isValidIceRecipient("1234", "112"))
+        assertFalse(EmergencySosMessenger.isValidIceRecipient("10111", "112"))
+        assertFalse(EmergencySosMessenger.isValidIceRecipient("10177", "112"))
+        assertFalse(EmergencySosMessenger.isValidIceRecipient("99999", "112", extraShortcodes = setOf("99999")))
         assertFalse(EmergencySosMessenger.isValidIceRecipient("", "112"))
     }
 

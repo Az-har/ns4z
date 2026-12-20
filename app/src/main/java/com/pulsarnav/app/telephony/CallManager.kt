@@ -61,7 +61,11 @@ class CallManager private constructor(private val context: Context) {
     private var wasRejectedByUser = false
     private var lastIncomingNumber: String? = null
     private var lastIncomingName: String? = null
+    private var lastMissedNumber: String? = null
+    private var lastMissedName: String? = null
     private var outgoingDialStartedAtMs = 0L
+    private var outgoingSawOffhook = false
+    private var outgoingDialGeneration = 0L
     private var missedCount = 0
     private var incomingCallGeneration = 0L
 
@@ -110,7 +114,7 @@ class CallManager private constructor(private val context: Context) {
         if (!isReceiverRegistered) {
             try {
                 val filter = android.content.IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED)
-                ContextCompat.registerReceiver(context, phoneStateBroadcastReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+                ContextCompat.registerReceiver(context, phoneStateBroadcastReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
                 isReceiverRegistered = true
             } catch (e: Exception) {
                 Log.w(TAG, "Dynamic receiver registration for PHONE_STATE: ${e.message}")
@@ -241,6 +245,9 @@ class CallManager private constructor(private val context: Context) {
                     val isRecentOutgoing = !wasRinging &&
                         outgoingDialStartedAtMs > 0L &&
                         (android.os.SystemClock.elapsedRealtime() - outgoingDialStartedAtMs) < 2_500L
+                    if (outgoingDialStartedAtMs > 0L) {
+                        outgoingSawOffhook = true
+                    }
                     val targetState = if (isRecentOutgoing) CallState.OUTGOING_CALL else CallState.ACTIVE_CALL
                     val fallbackLabel = if (targetState == CallState.OUTGOING_CALL) "Dialing..." else "Active Call"
                     val name = lastIncomingName ?: fallbackLabel
@@ -256,6 +263,8 @@ class CallManager private constructor(private val context: Context) {
                         missedCount++
                         val resolvedName = lastIncomingName ?: "Unknown"
                         val resolvedNumber = lastIncomingNumber ?: ""
+                        lastMissedName = resolvedName
+                        lastMissedNumber = resolvedNumber
                         finishedName = resolvedName
                         Log.i(
                             TAG,
@@ -266,6 +275,8 @@ class CallManager private constructor(private val context: Context) {
                     wasRinging = false
                     wasRejectedByUser = false
                     outgoingDialStartedAtMs = 0L
+                    outgoingSawOffhook = false
+                    outgoingDialGeneration++
                     lastIncomingNumber = null
                     lastIncomingName = null
                     incomingCallGeneration++
@@ -312,9 +323,10 @@ class CallManager private constructor(private val context: Context) {
         try {
             telecomManager?.acceptRingingCall()
             Log.i(TAG, "Call accepted via TelecomManager")
-            bleManager.acknowledgeCallAction(accept = true)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to accept call: ${e.message}")
+        } finally {
+            bleManager.acknowledgeCallAction(accept = true)
         }
     }
 
@@ -331,17 +343,40 @@ class CallManager private constructor(private val context: Context) {
                 } else {
                     Log.w(TAG, "TelecomManager.endCall returned false")
                 }
-                bleManager.acknowledgeCallAction(reject = true)
+            } else {
+                Log.w(TAG, "TelecomManager.endCall requires Android 9+; sending ACK only")
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to reject call: ${e.message}")
+        } finally {
+            bleManager.acknowledgeCallAction(reject = true)
+        }
+    }
+
+    fun rejectIncomingCallWithSmsAsync() {
+        val (snapshotNumber, snapshotGen) = synchronized(stateLock) {
+            (lastIncomingNumber ?: _callInfo.value.callerNumber) to incomingCallGeneration
+        }
+        lookupExecutor.execute {
+            rejectIncomingCallWithSms(expectedNumber = snapshotNumber, expectedGeneration = snapshotGen)
         }
     }
 
     @Suppress("DEPRECATION")
-    fun rejectIncomingCallWithSms() {
-        val callerNumber = synchronized(stateLock) {
-            lastIncomingNumber ?: _callInfo.value.callerNumber
+    fun rejectIncomingCallWithSms(
+        expectedNumber: String? = null,
+        expectedGeneration: Long? = null
+    ) {
+        val (callerNumber, stillSameCall) = synchronized(stateLock) {
+            val currentNum = lastIncomingNumber ?: _callInfo.value.callerNumber
+            val genMatches = expectedGeneration == null || expectedGeneration == incomingCallGeneration
+            val num = if (genMatches) (expectedNumber ?: currentNum) else null
+            num to genMatches
+        }
+        if (!stillSameCall) {
+            Log.i(TAG, "Reject+SMS skipped: ringing call changed before dispatch")
+            bleManager.acknowledgeCallAction(reject = false, rejectSms = true)
+            return
         }
         var ended = false
         try {
@@ -365,19 +400,25 @@ class CallManager private constructor(private val context: Context) {
     }
 
     fun notifyOutgoingDialFromCluster(displayName: String, rawNumber: String) {
-        synchronized(stateLock) {
+        val dialGen = synchronized(stateLock) {
             wasRinging = false
             wasRejectedByUser = false
             outgoingDialStartedAtMs = android.os.SystemClock.elapsedRealtime()
+            outgoingSawOffhook = false
+            val gen = outgoingDialGeneration + 1L
+            outgoingDialGeneration = gen
             lastIncomingName = displayName
             lastIncomingNumber = rawNumber
             incomingCallGeneration++
             dispatchCallUpdateLocked(CallState.OUTGOING_CALL, displayName, rawNumber)
+            gen
         }
-        // Clear synthetic OUTGOING_CALL state if dialer doesn't reach OFFHOOK within 6s
+        // Clear synthetic OUTGOING_CALL state only if dialer never reached OFFHOOK within 6s
         mainHandler.postDelayed({
             synchronized(stateLock) {
-                if (_callInfo.value.state == CallState.OUTGOING_CALL &&
+                if (outgoingDialGeneration == dialGen &&
+                    !outgoingSawOffhook &&
+                    _callInfo.value.state == CallState.OUTGOING_CALL &&
                     (android.os.SystemClock.elapsedRealtime() - outgoingDialStartedAtMs) >= 5_500L
                 ) {
                     outgoingDialStartedAtMs = 0L
@@ -389,10 +430,18 @@ class CallManager private constructor(private val context: Context) {
         }, 6_000L)
     }
 
-    fun pushLatestMissedCallToCluster() {
+    fun pushLatestMissedCallToCluster(preFetchedMissed: com.pulsarnav.app.protocol.ClusterRecentCallEntry? = null) {
+        if (preFetchedMissed != null) {
+            val count = synchronized(stateLock) {
+                if (missedCount <= 0) missedCount = 1
+                missedCount
+            }
+            bleManager.sendMissedCall(preFetchedMissed.name, preFetchedMissed.number, count)
+            return
+        }
         val existingMissed = synchronized(stateLock) {
-            if (missedCount > 0 && !lastIncomingNumber.isNullOrBlank()) {
-                Triple(lastIncomingName ?: "Missed Call", lastIncomingNumber ?: "", missedCount)
+            if (missedCount > 0 && !lastMissedNumber.isNullOrBlank()) {
+                Triple(lastMissedName ?: "Missed Call", lastMissedNumber ?: "", missedCount)
             } else null
         }
         if (existingMissed != null) {

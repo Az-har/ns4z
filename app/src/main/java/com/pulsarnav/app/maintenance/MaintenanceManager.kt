@@ -264,8 +264,11 @@ class MaintenanceManager private constructor(private val context: Context) {
     }
 
     fun setNextServiceTargetOdo(targetKm: Double) {
-        prefs.edit().putString(KEY_NEXT_SERVICE_TARGET_ODO, MaintenanceMath.formatDecimal(targetKm)).apply()
-        _status.value = computeStatus()
+        if (!targetKm.isFinite() || targetKm < 0.0) return
+        synchronized(stateLock) {
+            prefs.edit().putString(KEY_NEXT_SERVICE_TARGET_ODO, MaintenanceMath.formatDecimal(targetKm)).apply()
+            _status.value = computeStatus()
+        }
     }
 
     fun getLastChainLubeKm(): Double =
@@ -278,18 +281,44 @@ class MaintenanceManager private constructor(private val context: Context) {
         _status.value.nextServiceTargetOdoKm
 
     fun setLastChainLubeKm(km: Double) {
-        prefs.edit().putString(KEY_LAST_CHAIN_LUBE, MaintenanceMath.formatDecimal(km)).apply()
-        _status.value = computeStatus()
+        if (!km.isFinite() || km < 0.0) return
+        synchronized(stateLock) {
+            prefs.edit().putString(KEY_LAST_CHAIN_LUBE, MaintenanceMath.formatDecimal(km)).apply()
+            _status.value = computeStatus()
+        }
     }
 
     fun setLastServiceKm(km: Double) {
-        prefs.edit().putString(KEY_LAST_SERVICE, MaintenanceMath.formatDecimal(km)).apply()
-        _status.value = computeStatus()
+        if (!km.isFinite() || km < 0.0) return
+        synchronized(stateLock) {
+            prefs.edit().putString(KEY_LAST_SERVICE, MaintenanceMath.formatDecimal(km)).apply()
+            _status.value = computeStatus()
+        }
     }
 
     fun rescheduleNextService(addKm: Double) {
-        val odo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
-        setNextServiceTargetOdo(odo + addKm)
+        if (!addKm.isFinite()) return
+        synchronized(stateLock) {
+            val odo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
+            prefs.edit().putString(KEY_NEXT_SERVICE_TARGET_ODO, MaintenanceMath.formatDecimal((odo + addKm).coerceAtLeast(0.0))).apply()
+            _status.value = computeStatus()
+        }
+    }
+
+    fun syncOdometerIfNeeded(computeNextOdo: (Double) -> Double) {
+        var changed = false
+        synchronized(stateLock) {
+            val currentOdo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
+            val nextOdo = computeNextOdo(currentOdo)
+            if (nextOdo.isFinite() && nextOdo >= 0.0 && kotlin.math.abs(nextOdo - currentOdo) >= 0.05) {
+                prefs.edit().putString(KEY_ODO, MaintenanceMath.formatDecimal(nextOdo)).apply()
+                _status.value = computeStatus()
+                changed = true
+            }
+        }
+        if (changed) {
+            checkAndSendMaintenanceReminders()
+        }
     }
 
     fun addDistance(km: Double) {
@@ -322,6 +351,7 @@ class MaintenanceManager private constructor(private val context: Context) {
     }
 
     fun setOdometer(newOdo: Double) {
+        if (!newOdo.isFinite() || newOdo < 0.0) return
         synchronized(stateLock) {
             prefs.edit().putString(KEY_ODO, MaintenanceMath.formatDecimal(newOdo)).apply()
             _status.value = computeStatus()
@@ -347,8 +377,8 @@ class MaintenanceManager private constructor(private val context: Context) {
             val currentTarget = MaintenanceMath.parseDecimal(prefs.getString(KEY_NEXT_SERVICE_TARGET_ODO, null))
                 ?: MaintenanceMath.defaultServiceTargetOdo(currentOdo)
             val nextTarget = when {
-                currentTarget <= 750.0 -> 5000.0 // 1st service done -> 2nd is 5,000 km
-                currentTarget <= 5000.0 -> 10000.0 // 2nd service done -> 3rd is 10,000 km
+                currentTarget <= 750.0 -> if (currentOdo >= 5000.0) currentOdo + SERVICE_INTERVAL_KM else 5000.0
+                currentTarget <= 5000.0 -> if (currentOdo >= 10000.0) currentOdo + SERVICE_INTERVAL_KM else 10000.0
                 else -> maxOf(currentOdo, currentTarget) + SERVICE_INTERVAL_KM
             }
             prefs.edit().putString(KEY_NEXT_SERVICE_TARGET_ODO, MaintenanceMath.formatDecimal(nextTarget)).apply()
@@ -523,9 +553,12 @@ class MaintenanceManager private constructor(private val context: Context) {
                 array.put(obj)
             }
             val editor = prefs.edit().putString(KEY_SERVICE_HISTORY_JSON, array.toString())
-            if (updateLastServiceFromRecords) {
+            if (updateLastServiceFromRecords && records.isNotEmpty()) {
                 val maxServiceOdo = records.maxOfOrNull { it.odoKm } ?: 0.0
-                editor.putString(KEY_LAST_SERVICE, MaintenanceMath.formatDecimal(maxServiceOdo))
+                val existingLast = MaintenanceMath.parseDecimal(prefs.getString(KEY_LAST_SERVICE, "0.0")) ?: 0.0
+                if (maxServiceOdo > existingLast) {
+                    editor.putString(KEY_LAST_SERVICE, MaintenanceMath.formatDecimal(maxServiceOdo))
+                }
             }
             editor.apply()
             _status.value = computeStatus()

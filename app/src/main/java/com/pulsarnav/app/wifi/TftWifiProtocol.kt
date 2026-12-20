@@ -577,7 +577,8 @@ data class NavV2IndexedPlace(
     val distanceText: String = "",
     val etaText: String = ""
 ) {
-    fun hasCoordinates(): Boolean = latitude != 0.0 || longitude != 0.0
+    fun hasCoordinates(): Boolean =
+        latitude.isFinite() && longitude.isFinite() && (latitude != 0.0 || longitude != 0.0)
 }
 
 data class NavV2RoutePreference(
@@ -709,11 +710,10 @@ object TftNavV2Codec {
     }
 
     private fun appendLengthPrefixedUtf8(value: String, out: ArrayList<Byte>) {
-        val bytes = value.toByteArray(StandardCharsets.UTF_8)
-        val len = bytes.size.coerceAtMost(255)
-        out.add(len.toByte())
-        for (i in 0 until len) {
-            out.add(bytes[i])
+        val bytes = TftTcpCodec.clipUtf8Codepoints(value, 255)
+        out.add(bytes.size.toByte())
+        for (b in bytes) {
+            out.add(b)
         }
     }
 }
@@ -812,7 +812,7 @@ object TftUdpFrameEncoder {
      * Writes each AES-CBC encrypted chunk directly into [outBuf] (>= 1024B) and invokes [onPacket](outBuf, encLen).
      * Wire format is byte-for-byte identical to [encodeJpegFrameChunks].
      */
-    inline fun encodeAndStreamJpegChunks(
+    fun encodeAndStreamJpegChunks(
         jpeg: ByteArray,
         length: Int,
         cipher: Cipher,
@@ -860,8 +860,7 @@ object TftUdpFrameEncoder {
         return true
     }
 
-    @PublishedApi
-    internal fun getScratchPlain(minSize: Int): ByteArray =
+    private fun getScratchPlain(minSize: Int): ByteArray =
         scratchPlainThreadLocal.get()?.takeIf { it.size >= minSize }
             ?: ByteArray(minSize).also { scratchPlainThreadLocal.set(it) }
 
@@ -881,8 +880,7 @@ object TftUdpFrameEncoder {
         return max(TftWifiProtocol.UDP_MIN_JPEG_QUALITY, min(proportional, currentQuality - 5))
     }
 
-    @PublishedApi
-    internal fun writeIntBE(buf: ByteArray, offset: Int, value: Int) {
+    private fun writeIntBE(buf: ByteArray, offset: Int, value: Int) {
         buf[offset] = ((value ushr 24) and 0xFF).toByte()
         buf[offset + 1] = ((value ushr 16) and 0xFF).toByte()
         buf[offset + 2] = ((value ushr 8) and 0xFF).toByte()

@@ -112,6 +112,7 @@ class TftCockpitDisplayController(
     private val lifecycleLock = Any()
 
     private var workerThread: HandlerThread? = null
+    @Volatile
     private var workerHandler: Handler? = null
     private var imageReader: ImageReader? = null
     private var virtualDisplay: VirtualDisplay? = null
@@ -596,6 +597,11 @@ class TftCockpitDisplayController(
             } catch (_: Exception) {
                 null
             } ?: return
+
+            if (!streamingOutputActive) {
+                try { image.close() } catch (_: Exception) {}
+                return
+            }
 
             try {
                 val now = SystemClock.elapsedRealtime()

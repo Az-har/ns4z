@@ -146,15 +146,13 @@ class FuelLogManager private constructor(private val context: Context) {
             FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
                 _entries.value = updated
                 _stats.value = FuelEconomyCalculator.computeStats(updated)
+                saveEntries(updated)
             }
         }
-        saveEntries(recalculated)
 
         val maintenanceManager = MaintenanceManager.getInstance(context)
-        val currentBikeOdo = maintenanceManager.status.value.totalOdometerKm
-        val syncedOdo = FuelEconomyCalculator.computeSyncedOdometerAfterAdd(currentBikeOdo, odometerKm)
-        if (kotlin.math.abs(syncedOdo - currentBikeOdo) >= 0.05) {
-            maintenanceManager.setOdometer(syncedOdo)
+        maintenanceManager.syncOdometerIfNeeded { currentBikeOdo ->
+            FuelEconomyCalculator.computeSyncedOdometerAfterAdd(currentBikeOdo, odometerKm)
         }
         return recalculated.firstOrNull { it.id == entry.id } ?: entry
     }
@@ -204,18 +202,16 @@ class FuelLogManager private constructor(private val context: Context) {
             FuelEconomyCalculator.recalculateChainedStats(current).also { nextList ->
                 _entries.value = nextList
                 _stats.value = FuelEconomyCalculator.computeStats(nextList)
+                saveEntries(nextList)
             }
         }
-        saveEntries(recalculated)
         val maintenanceManager = MaintenanceManager.getInstance(context)
-        val currentBikeOdo = maintenanceManager.status.value.totalOdometerKm
-        val syncedOdo = FuelEconomyCalculator.computeSyncedOdometerAfterUpdate(
-            currentBikeOdoKm = currentBikeOdo,
-            oldEntryOdoKm = oldEntryOdoKm,
-            allUpdatedEntries = recalculated
-        )
-        if (kotlin.math.abs(syncedOdo - currentBikeOdo) >= 0.05) {
-            maintenanceManager.setOdometer(syncedOdo)
+        maintenanceManager.syncOdometerIfNeeded { currentBikeOdo ->
+            FuelEconomyCalculator.computeSyncedOdometerAfterUpdate(
+                currentBikeOdoKm = currentBikeOdo,
+                oldEntryOdoKm = oldEntryOdoKm,
+                allUpdatedEntries = recalculated
+            )
         }
         return recalculated.firstOrNull { it.id == id } ?: updatedEntry
     }
@@ -227,9 +223,9 @@ class FuelLogManager private constructor(private val context: Context) {
             FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
                 _entries.value = updated
                 _stats.value = FuelEconomyCalculator.computeStats(updated)
+                saveEntries(updated)
             }
         }
-        saveEntries(recalculated)
         return true
     }
 
@@ -239,7 +235,7 @@ class FuelLogManager private constructor(private val context: Context) {
      */
     fun importFuelEntries(importedList: List<FuelEntry>): Int {
         var addedCount = 0
-        val recalculated = synchronized(stateLock) {
+        synchronized(stateLock) {
             val current = _entries.value.toMutableList()
             val existingIds = current.mapTo(HashSet()) { it.id }
             for (item in importedList) {
@@ -252,9 +248,9 @@ class FuelLogManager private constructor(private val context: Context) {
             FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
                 _entries.value = updated
                 _stats.value = FuelEconomyCalculator.computeStats(updated)
+                saveEntries(updated)
             }
         }
-        saveEntries(recalculated)
         return addedCount
     }
 

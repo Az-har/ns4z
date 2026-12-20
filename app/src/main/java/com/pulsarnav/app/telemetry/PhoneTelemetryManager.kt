@@ -125,14 +125,14 @@ class PhoneTelemetryManager private constructor(private val context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val callback = object : TelephonyCallback(), TelephonyCallback.SignalStrengthsListener {
                     override fun onSignalStrengthsChanged(signalStrength: SignalStrength) {
-                        if (!bleManager.isLinkReady || !com.pulsarnav.app.data.AppSettings.getInstance(context).isTelemetrySyncEnabled) {
-                            return
-                        }
-                        val bars = (signalStrength.level + 1).coerceIn(0, 5)
+                        val level = signalStrength.level
+                        val bars = if (level <= 0) 0 else (level + 1).coerceIn(1, 5)
                         val prev = _telemetryState.value
                         if (prev.signalBars != bars) {
                             _telemetryState.value = prev.copy(signalBars = bars)
-                            pushTelemetryToCluster()
+                            if (bleManager.isLinkReady && com.pulsarnav.app.data.AppSettings.getInstance(context).isTelemetrySyncEnabled) {
+                                pushTelemetryToCluster()
+                            }
                         }
                     }
                 }
@@ -143,15 +143,14 @@ class PhoneTelemetryManager private constructor(private val context: Context) {
                 val listener = object : PhoneStateListener() {
                     @Deprecated("Deprecated in Java")
                     override fun onSignalStrengthsChanged(signalStrength: SignalStrength?) {
-                        if (!bleManager.isLinkReady || !com.pulsarnav.app.data.AppSettings.getInstance(context).isTelemetrySyncEnabled) {
-                            return
-                        }
-                        val level = signalStrength?.level ?: 3
-                        val bars = (level + 1).coerceIn(0, 5)
+                        val level = signalStrength?.level ?: 0
+                        val bars = if (level <= 0) 0 else (level + 1).coerceIn(1, 5)
                         val prev = _telemetryState.value
                         if (prev.signalBars != bars) {
                             _telemetryState.value = prev.copy(signalBars = bars)
-                            pushTelemetryToCluster()
+                            if (bleManager.isLinkReady && com.pulsarnav.app.data.AppSettings.getInstance(context).isTelemetrySyncEnabled) {
+                                pushTelemetryToCluster()
+                            }
                         }
                     }
                 }

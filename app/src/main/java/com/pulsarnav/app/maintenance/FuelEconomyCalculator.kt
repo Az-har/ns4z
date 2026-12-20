@@ -221,15 +221,15 @@ object FuelEconomyCalculator {
         tankCapacityLiters: Float,
         avgKmpl: Double
     ): FuelTankStateResult {
-        val safeCap = tankCapacityLiters.coerceAtLeast(1.0f)
-        val safeCurrent = currentLiters.coerceIn(0f, safeCap)
-        val effectiveMileage = if (avgKmpl > MIN_VALID_KMPL) avgKmpl else DEFAULT_FALLBACK_KMPL
-        if (distanceKm <= 0.0 || safeCurrent <= 0f) {
+        val safeCap = tankCapacityLiters.takeIf { it.isFinite() }?.coerceAtLeast(1.0f) ?: 12.0f
+        val safeCurrent = currentLiters.takeIf { it.isFinite() }?.coerceIn(0f, safeCap) ?: 0f
+        val effectiveMileage = if (avgKmpl.isFinite() && avgKmpl > MIN_VALID_KMPL) avgKmpl else DEFAULT_FALLBACK_KMPL
+        if (!distanceKm.isFinite() || distanceKm <= 0.0 || safeCurrent <= 0f) {
             val pct = ((safeCurrent / safeCap) * 100f).roundToInt().coerceIn(0, 100)
             val dte = (safeCurrent * effectiveMileage).roundToInt().coerceAtLeast(0)
             return FuelTankStateResult(safeCurrent, pct, dte)
         }
-        val burned = (distanceKm / effectiveMileage).toFloat()
+        val burned = (distanceKm / effectiveMileage).toFloat().takeIf { it.isFinite() } ?: safeCurrent
         val remaining = (safeCurrent - burned).coerceIn(0f, safeCap)
         val pct = ((remaining / safeCap) * 100f).roundToInt().coerceIn(0, 100)
         val dte = (remaining * effectiveMileage).roundToInt().coerceAtLeast(0)

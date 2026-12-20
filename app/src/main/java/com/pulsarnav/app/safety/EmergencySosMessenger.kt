@@ -42,7 +42,7 @@ object EmergencySosMessenger {
     private const val SOS_DEBOUNCE_MS = 3_000L
     private const val MAX_NOTES_LENGTH = 80
     private val PUBLIC_EMERGENCY_SHORTCODES = setOf(
-        "100", "101", "102", "108", "112", "123", "911", "999"
+        "100", "101", "102", "108", "112", "123", "911", "999", "10111", "10177"
     )
 
     private val smsLock = Any()
@@ -63,13 +63,22 @@ object EmergencySosMessenger {
         return sb.toString()
     }
 
-    fun isValidIceRecipient(rawPhone: String?, countrySosNumber: String = ""): Boolean {
+    fun isValidIceRecipient(
+        rawPhone: String?,
+        countrySosNumber: String = "",
+        extraShortcodes: Set<String> = emptySet()
+    ): Boolean {
         val clean = normalizePhoneNumber(rawPhone)
         val digitsOnly = clean.filter { it.isDigit() }
         if (digitsOnly.length < 5) return false
         val cleanCountrySos = normalizePhoneNumber(countrySosNumber).filter { it.isDigit() }
         if (cleanCountrySos.isNotEmpty() && digitsOnly == cleanCountrySos) return false
         if (digitsOnly in PUBLIC_EMERGENCY_SHORTCODES) return false
+        if (extraShortcodes.any { sc ->
+                val d = normalizePhoneNumber(sc).filter { it.isDigit() }
+                d.isNotEmpty() && digitsOnly == d
+            }
+        ) return false
         return true
     }
 
@@ -180,9 +189,22 @@ object EmergencySosMessenger {
             } ?: continue
             if (!com.pulsarnav.app.navigation.NavigationIntentLauncher.hasValidCoordinates(loc.latitude, loc.longitude)) continue
             val currentBest = best
-            if (currentBest == null || loc.time > currentBest.time + 5_000L ||
-                (kotlin.math.abs(loc.time - currentBest.time) <= 5_000L && loc.accuracy < currentBest.accuracy)
-            ) {
+            if (currentBest == null) {
+                best = loc
+                continue
+            }
+            val locNanos = loc.elapsedRealtimeNanos
+            val bestNanos = currentBest.elapsedRealtimeNanos
+            val locAcc = if (loc.hasAccuracy()) loc.accuracy else Float.POSITIVE_INFINITY
+            val bestAcc = if (currentBest.hasAccuracy()) currentBest.accuracy else Float.POSITIVE_INFINITY
+            val isNewer = if (locNanos > 0L && bestNanos > 0L) {
+                locNanos > bestNanos + 5_000_000_000L ||
+                    (kotlin.math.abs(locNanos - bestNanos) <= 5_000_000_000L && locAcc < bestAcc)
+            } else {
+                loc.time > currentBest.time + 5_000L ||
+                    (kotlin.math.abs(loc.time - currentBest.time) <= 5_000L && locAcc < bestAcc)
+            }
+            if (isNewer) {
                 best = loc
             }
         }
@@ -196,8 +218,14 @@ object EmergencySosMessenger {
         } catch (_: Exception) {
             0.0
         }
-        val ageMinutes = loc?.time?.takeIf { it > 0L }?.let {
-            ((System.currentTimeMillis() - it) / 60_000L).coerceAtLeast(0L)
+        val ageMinutes = loc?.let {
+            val nowNanos = SystemClock.elapsedRealtimeNanos()
+            when {
+                it.elapsedRealtimeNanos > 0L && nowNanos >= it.elapsedRealtimeNanos ->
+                    (nowNanos - it.elapsedRealtimeNanos) / 60_000_000_000L
+                it.time > 0L -> ((System.currentTimeMillis() - it.time) / 60_000L).coerceAtLeast(0L)
+                else -> null
+            }
         }
         val msg = buildSosMessage(
             riderName = settings.riderName,
@@ -207,7 +235,7 @@ object EmergencySosMessenger {
             medicalNotes = settings.medicalNotes,
             lat = loc?.latitude,
             lng = loc?.longitude,
-            accuracyMeters = loc?.accuracy,
+            accuracyMeters = loc?.takeIf { it.hasAccuracy() }?.accuracy,
             odometerKm = odoKm,
             locationAgeMinutes = ageMinutes
         )
@@ -219,9 +247,10 @@ object EmergencySosMessenger {
         settings: AppSettings,
         nowElapsedMs: Long = SystemClock.elapsedRealtime()
     ): SosDispatchResult {
-        val countrySos = settings.getActiveCountryProfile().sosNumber
+        val country = settings.getActiveCountryProfile()
+        val extraCodes = setOf(country.ambulanceNumber, country.policeNumber, country.roadsideAssistance)
         val cleanPhone = normalizePhoneNumber(settings.emergencyContactPhone)
-        if (!isValidIceRecipient(cleanPhone, countrySos)) {
+        if (!isValidIceRecipient(cleanPhone, country.sosNumber, extraCodes)) {
             return SosDispatchResult.Failed("Configure a personal ICE phone number first.")
         }
 
@@ -235,12 +264,14 @@ object EmergencySosMessenger {
             isSendingSms = true
         }
 
+        val appCtx = context.applicationContext
+        var sentReceiver: android.content.BroadcastReceiver? = null
         try {
-            val (message, hasFix) = buildSosMessageFromAppState(context, settings)
+            val (message, hasFix) = buildSosMessageFromAppState(appCtx, settings)
             val masked = DebugLogRepository.maskPhoneNumber(cleanPhone)
 
-            if (!hasSendSmsPermission(context)) {
-                return if (openSmsComposer(context, cleanPhone, message)) {
+            if (!hasSendSmsPermission(appCtx)) {
+                return if (openSmsComposer(appCtx, cleanPhone, message)) {
                     SosDispatchResult.FallbackComposerOpened(cleanPhone, "SMS permission disabled — opened Messages draft for $masked")
                 } else {
                     SosDispatchResult.Failed("SEND_SMS permission is required to send SOS SMS.")
@@ -248,34 +279,83 @@ object EmergencySosMessenger {
             }
 
             return try {
-                val smsManager = resolveDefaultSmsManager(context)
+                val smsManager = resolveDefaultSmsManager(appCtx)
                 if (smsManager == null) {
-                    return if (openSmsComposer(context, cleanPhone, message)) {
+                    return if (openSmsComposer(appCtx, cleanPhone, message)) {
                         SosDispatchResult.FallbackComposerOpened(cleanPhone, "Direct SMS service unavailable — opened Messages draft")
                     } else {
                         SosDispatchResult.Failed("SMS service unavailable on this device.")
                     }
                 }
                 val parts = smsManager.divideMessage(message)
-                if (parts.size > 1) {
-                    smsManager.sendMultipartTextMessage(cleanPhone, null, parts, null, null)
+                val partCount = parts.size.coerceAtLeast(1)
+                val sentAction = "${appCtx.packageName}.SOS_SMS_SENT_${SystemClock.elapsedRealtimeNanos()}"
+                val latch = java.util.concurrent.CountDownLatch(partCount)
+                val anyError = java.util.concurrent.atomic.AtomicBoolean(false)
+                val firstErrorCode = java.util.concurrent.atomic.AtomicInteger(android.app.Activity.RESULT_OK)
+                val receiver = object : android.content.BroadcastReceiver() {
+                    override fun onReceive(c: Context?, intent: Intent?) {
+                        if (resultCode != android.app.Activity.RESULT_OK) {
+                            anyError.set(true)
+                            firstErrorCode.compareAndSet(android.app.Activity.RESULT_OK, resultCode)
+                        }
+                        latch.countDown()
+                    }
+                }
+                sentReceiver = receiver
+                ContextCompat.registerReceiver(
+                    appCtx,
+                    receiver,
+                    android.content.IntentFilter(sentAction),
+                    ContextCompat.RECEIVER_NOT_EXPORTED
+                )
+                val sentIntents = ArrayList<android.app.PendingIntent>(partCount)
+                for (i in 0 until partCount) {
+                    val pi = android.app.PendingIntent.getBroadcast(
+                        appCtx,
+                        i,
+                        Intent(sentAction).setPackage(appCtx.packageName),
+                        android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_ONE_SHOT
+                    )
+                    sentIntents.add(pi)
+                }
+                if (partCount > 1) {
+                    smsManager.sendMultipartTextMessage(cleanPhone, null, parts, sentIntents, null)
                 } else {
-                    smsManager.sendTextMessage(cleanPhone, null, message, null, null)
+                    smsManager.sendTextMessage(cleanPhone, null, message, sentIntents[0], null)
+                }
+                val acked = try {
+                    latch.await(4_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    false
+                }
+                if (acked && anyError.get()) {
+                    val errCode = firstErrorCode.get()
+                    DebugLogRepository.error("SOS", "SOS SMS carrier/radio failure (code=$errCode) for $masked")
+                    return if (openSmsComposer(appCtx, cleanPhone, message)) {
+                        SosDispatchResult.FallbackComposerOpened(cleanPhone, "SMS failed (code $errCode) — opened Messages draft")
+                    } else {
+                        SosDispatchResult.Failed("SMS failed to send (code $errCode). Check cellular signal/SIM.")
+                    }
                 }
                 synchronized(smsLock) {
-                    lastSentElapsedMs = nowElapsedMs
+                    lastSentElapsedMs = SystemClock.elapsedRealtime()
                 }
-                DebugLogRepository.telephony("SOS", "Emergency SOS SMS sent to $masked (gpsFix=$hasFix)")
+                DebugLogRepository.telephony("SOS", "Emergency SOS SMS dispatched to $masked (gpsFix=$hasFix, acked=$acked)")
                 SosDispatchResult.SentDirect(cleanPhone, message, hasFix)
             } catch (e: Exception) {
                 DebugLogRepository.error("SOS", "Direct SOS SMS failed for $masked: ${e.message}")
-                if (openSmsComposer(context, cleanPhone, message)) {
+                if (openSmsComposer(appCtx, cleanPhone, message)) {
                     SosDispatchResult.FallbackComposerOpened(cleanPhone, "Direct SMS failed — opened Messages draft")
                 } else {
                     SosDispatchResult.Failed("Failed to send SOS SMS: ${e.message ?: "unknown error"}")
                 }
             }
         } finally {
+            sentReceiver?.let {
+                try { appCtx.unregisterReceiver(it) } catch (_: Exception) {}
+            }
             synchronized(smsLock) {
                 isSendingSms = false
             }

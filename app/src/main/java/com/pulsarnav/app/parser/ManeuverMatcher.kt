@@ -181,6 +181,9 @@ object ManeuverMatcher {
         }
         val mask = try {
             normalize(bitmap) ?: return null
+        } catch (e: Exception) {
+            Log.w(TAG, "Ignoring unreadable maneuver icon bitmap: ${e.message}")
+            return null
         } finally {
             allocatedBitmap?.recycle()
         }
@@ -243,11 +246,16 @@ object ManeuverMatcher {
             b
         }
         val scaledBitmap: Bitmap = if (origW > 256 || origH > 256) {
-            val scale = RENDER_SIZE.toFloat() / maxOf(origW, origH).toFloat()
-            val targetW = (origW * scale).toInt().coerceAtLeast(1)
-            val targetH = (origH * scale).toInt().coerceAtLeast(1)
-            Bitmap.createScaledBitmap(swBitmap, targetW, targetH, true).also {
-                if (swBitmap !== b && it !== swBitmap) swBitmap.recycle()
+            try {
+                val scale = RENDER_SIZE.toFloat() / maxOf(origW, origH).toFloat()
+                val targetW = (origW * scale).toInt().coerceAtLeast(1)
+                val targetH = (origH * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(swBitmap, targetW, targetH, true).also {
+                    if (swBitmap !== b && it !== swBitmap) swBitmap.recycle()
+                }
+            } catch (t: Throwable) {
+                if (swBitmap !== b) swBitmap.recycle()
+                throw t
             }
         } else {
             swBitmap

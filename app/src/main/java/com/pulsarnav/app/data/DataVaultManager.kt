@@ -118,7 +118,8 @@ class DataVaultManager private constructor(private val context: Context) {
         const val VAULT_SCHEMA_VERSION = 2
         const val QR_MAGIC_HEADER = QrMigrationCodec.QR_MAGIC_HEADER
         const val QR_ENCRYPTED_HEADER = QrMigrationCodec.QR_ENCRYPTED_HEADER
-        const val DEFAULT_EXPORT_CACHE_MAX_AGE_MS = 10L * 60L * 1000L
+        const val DEFAULT_EXPORT_CACHE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+        private const val MAX_IMPORT_ITEMS = 5_000
         @Suppress("DEPRECATION")
         private val EXCLUDED_SETTINGS_KEYS = setOf(
             AppSettings.KEY_DOC_RC_PATH,
@@ -320,6 +321,7 @@ class DataVaultManager private constructor(private val context: Context) {
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = mime
             putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = android.content.ClipData.newRawUri("PulsarNav Data Vault", uri)
             putExtra(Intent.EXTRA_SUBJECT, "PulsarNav Data Vault Backup")
             putExtra(
                 Intent.EXTRA_TEXT,
@@ -368,9 +370,14 @@ class DataVaultManager private constructor(private val context: Context) {
                 return Result.failure(IllegalArgumentException("Invalid or unrecognized PulsarNav backup file."))
             }
 
-            // 1. Restore AppSettings
-            val settingsObj = root.optJSONObject("settings")
-            if (settingsObj != null) {
+            fun JSONObject.optFiniteNonNeg(key: String, default: Double = 0.0): Double {
+                if (!has(key) || isNull(key)) return default
+                val v = optDouble(key, Double.NaN)
+                return if (v.isFinite() && v >= 0.0) v else default
+            }
+
+            // Stage & validate all 5 sections before mutating any manager store (atomic parse)
+            val settingsMap: Map<String, Any>? = root.optJSONObject("settings")?.let { settingsObj ->
                 val map = mutableMapOf<String, Any>()
                 val keys = settingsObj.keys()
                 while (keys.hasNext()) {
@@ -379,88 +386,86 @@ class DataVaultManager private constructor(private val context: Context) {
                         map[k] = settingsObj.get(k)
                     }
                 }
-                settings.restoreSettingsMap(map)
+                map
             }
 
-            // 2. Restore Fuel Log Entries
-            val fuelArray = root.optJSONArray("fuel_entries")
-            var fuelCount = 0
-            if (fuelArray != null) {
-                val importedFuel = mutableListOf<FuelEntry>()
+            val importedFuel: List<FuelEntry>? = root.optJSONArray("fuel_entries")?.let { fuelArray ->
+                if (fuelArray.length() > MAX_IMPORT_ITEMS) {
+                    return Result.failure(IllegalArgumentException("Backup contains too many fuel entries (max $MAX_IMPORT_ITEMS)."))
+                }
+                val out = mutableListOf<FuelEntry>()
                 for (i in 0 until fuelArray.length()) {
                     val o = fuelArray.getJSONObject(i)
-                    importedFuel.add(
+                    val ft = FuelFillType.fromRaw(o.optString("fillType", ""), o.optBoolean("isFullTank", true))
+                    val rawKmpl = if (o.has("calculatedKmpl") && !o.isNull("calculatedKmpl")) {
+                        o.optDouble("calculatedKmpl", Double.NaN).takeIf { it.isFinite() && it > 0.0 }
+                    } else null
+                    out.add(
                         FuelEntry(
                             id = o.optString("id", UUID.randomUUID().toString()),
-                            timestampMs = o.optLong("timestampMs", System.currentTimeMillis()),
-                            odometerKm = o.optDouble("odometerKm", 0.0),
-                            liters = o.optDouble("liters", 0.0),
-                            totalCostInr = o.optDouble("totalCostInr", 0.0),
-                            calculatedKmpl = if (o.has("calculatedKmpl") && !o.isNull("calculatedKmpl")) o.optDouble("calculatedKmpl") else null,
-                            isFullTank = FuelFillType.fromRaw(
-                                o.optString("fillType", ""),
-                                o.optBoolean("isFullTank", true)
-                            ) == FuelFillType.FULL_TANK,
-                            pricePerLiter = if (o.has("pricePerLiter") && !o.isNull("pricePerLiter")) o.optDouble("pricePerLiter", 0.0) else 0.0,
-                            fillType = FuelFillType.fromRaw(
-                                o.optString("fillType", ""),
-                                o.optBoolean("isFullTank", true)
-                            ),
+                            timestampMs = o.optLong("timestampMs", System.currentTimeMillis()).coerceAtLeast(0L),
+                            odometerKm = o.optFiniteNonNeg("odometerKm"),
+                            liters = o.optFiniteNonNeg("liters"),
+                            totalCostInr = o.optFiniteNonNeg("totalCostInr"),
+                            calculatedKmpl = rawKmpl,
+                            isFullTank = ft == FuelFillType.FULL_TANK,
+                            pricePerLiter = o.optFiniteNonNeg("pricePerLiter"),
+                            fillType = ft,
                             tankBarsAfter = if (o.has("tankBarsAfter") && !o.isNull("tankBarsAfter")) o.optInt("tankBarsAfter") else null
                         )
                     )
                 }
-                fuelCount = fuelManager.importFuelEntries(importedFuel)
+                out
             }
 
-            // 3. Restore Trips
-            val tripArray = root.optJSONArray("trips")
-            var tripCount = 0
-            if (tripArray != null) {
-                val importedTrips = mutableListOf<Trip>()
+            val importedTrips: List<Trip>? = root.optJSONArray("trips")?.let { tripArray ->
+                if (tripArray.length() > MAX_IMPORT_ITEMS) {
+                    return Result.failure(IllegalArgumentException("Backup contains too many trip records (max $MAX_IMPORT_ITEMS)."))
+                }
+                val out = mutableListOf<Trip>()
                 for (i in 0 until tripArray.length()) {
                     val o = tripArray.getJSONObject(i)
-                    importedTrips.add(
+                    out.add(
                         Trip(
                             id = o.optString("id", UUID.randomUUID().toString()),
-                            startTimeMs = o.optLong("startTimeMs", System.currentTimeMillis()),
-                            endTimeMs = o.optLong("endTimeMs", System.currentTimeMillis()),
-                            distanceKm = o.optDouble("distanceKm", 0.0),
-                            durationSec = o.optLong("durationSec", 0L),
-                            topSpeedKmh = o.optDouble("topSpeedKmh", 0.0),
-                            avgSpeedKmh = o.optDouble("avgSpeedKmh", 0.0),
+                            startTimeMs = o.optLong("startTimeMs", System.currentTimeMillis()).coerceAtLeast(0L),
+                            endTimeMs = o.optLong("endTimeMs", System.currentTimeMillis()).coerceAtLeast(0L),
+                            distanceKm = o.optFiniteNonNeg("distanceKm"),
+                            durationSec = o.optLong("durationSec", 0L).coerceAtLeast(0L),
+                            topSpeedKmh = o.optFiniteNonNeg("topSpeedKmh"),
+                            avgSpeedKmh = o.optFiniteNonNeg("avgSpeedKmh"),
                             routeTitle = o.optString("routeTitle", "Pulsar Ride")
                         )
                     )
                 }
-                tripCount = rideTracker.importTrips(importedTrips)
+                out
             }
 
-            // 4. Restore Service History & Odometer
-            var serviceCount = 0
-            val serviceArray = root.optJSONArray("service_records")
-            if (serviceArray != null) {
-                val importedServices = mutableListOf<ServiceRecord>()
+            val importedServices: List<ServiceRecord>? = root.optJSONArray("service_records")?.let { serviceArray ->
+                if (serviceArray.length() > MAX_IMPORT_ITEMS) {
+                    return Result.failure(IllegalArgumentException("Backup contains too many service records (max $MAX_IMPORT_ITEMS)."))
+                }
+                val out = mutableListOf<ServiceRecord>()
                 for (i in 0 until serviceArray.length()) {
                     val o = serviceArray.getJSONObject(i)
                     val itemsList = mutableListOf<com.pulsarnav.app.maintenance.ServiceItem>()
                     val itemsArr = o.optJSONArray("items")
                     if (itemsArr != null) {
-                        for (j in 0 until itemsArr.length()) {
+                        for (j in 0 until itemsArr.length().coerceAtMost(200)) {
                             val itmObj = itemsArr.getJSONObject(j)
                             itemsList.add(
                                 com.pulsarnav.app.maintenance.ServiceItem(
                                     name = itmObj.optString("name", ""),
-                                    cost = itmObj.optDouble("cost", 0.0)
+                                    cost = itmObj.optFiniteNonNeg("cost")
                                 )
                             )
                         }
                     }
-                    importedServices.add(
+                    out.add(
                         ServiceRecord(
                             id = o.optString("id", UUID.randomUUID().toString()),
                             date = o.optString("date", "Today"),
-                            odoKm = o.optDouble("odoKm", 0.0),
+                            odoKm = o.optFiniteNonNeg("odoKm"),
                             title = o.optString("title", "Periodic Service"),
                             workshop = o.optString("workshop", "Bajaj Service"),
                             notes = o.optString("notes", ""),
@@ -469,6 +474,28 @@ class DataVaultManager private constructor(private val context: Context) {
                         )
                     )
                 }
+                out
+            }
+
+            val maintObj = root.optJSONObject("maintenance")
+            val parkStaging: Triple<Double, Double, Pair<String?, Long?>>? = root.optJSONObject("parking")?.let { parkObj ->
+                if (!parkObj.has("lat") || !parkObj.has("lng")) return@let null
+                val lat = parkObj.optDouble("lat", Double.NaN)
+                val lng = parkObj.optDouble("lng", Double.NaN)
+                if (!com.pulsarnav.app.navigation.NavigationIntentLauncher.hasValidCoordinates(lat, lng)) return@let null
+                val addr: String? = if (parkObj.has("address") && !parkObj.isNull("address")) parkObj.getString("address") else null
+                val parkedAt = parkObj.optLong("timestampMs", 0L).takeIf { it > 0L }
+                Triple(lat, lng, addr to parkedAt)
+            }
+
+            // All sections parsed cleanly — commit writes now.
+            if (settingsMap != null) {
+                settings.restoreSettingsMap(settingsMap)
+            }
+            val fuelCount = if (importedFuel != null) fuelManager.importFuelEntries(importedFuel) else 0
+            val tripCount = if (importedTrips != null) rideTracker.importTrips(importedTrips) else 0
+            var serviceCount = 0
+            if (importedServices != null) {
                 val currentServices = maintenanceManager.getServiceHistory()
                 val existingIds = currentServices.map { it.id }.toSet()
                 for (s in importedServices) {
@@ -482,25 +509,24 @@ class DataVaultManager private constructor(private val context: Context) {
                 }
             }
 
-            val maintObj = root.optJSONObject("maintenance")
             if (maintObj != null) {
                 val totalOdo = maintObj.optDouble("totalOdometerKm", -1.0)
-                if (totalOdo >= 0.0) {
+                if (totalOdo.isFinite() && totalOdo >= 0.0) {
                     maintenanceManager.setOdometer(totalOdo)
                 }
                 val lastLube = maintObj.optDouble("lastChainLubeKm", -1.0)
-                if (lastLube >= 0.0) {
+                if (lastLube.isFinite() && lastLube >= 0.0) {
                     maintenanceManager.setLastChainLubeKm(lastLube)
                 }
                 val lastServ = maintObj.optDouble("lastServiceKm", -1.0)
-                if (lastServ >= 0.0) {
+                if (lastServ.isFinite() && lastServ >= 0.0) {
                     maintenanceManager.setLastServiceKm(lastServ)
                 }
                 val targetOdo = maintObj.optDouble("nextServiceTargetOdoKm", -1.0)
                 val resolvedTarget = when {
-                    targetOdo <= 0.0 -> -1.0
+                    !targetOdo.isFinite() || targetOdo <= 0.0 -> -1.0
                     // Legacy builds could export fallback 500.0 when KEY_NEXT_SERVICE_TARGET_ODO was unset
-                    targetOdo == 500.0 && totalOdo > 750.0 && lastServ >= 500.0 ->
+                    targetOdo == 500.0 && totalOdo.isFinite() && totalOdo > 750.0 && lastServ >= 500.0 ->
                         MaintenanceMath.defaultServiceTargetOdo(totalOdo)
                     else -> targetOdo
                 }
@@ -509,16 +535,12 @@ class DataVaultManager private constructor(private val context: Context) {
                 }
             }
 
-            // 5. Restore Last Parked Location
-            val parkObj = root.optJSONObject("parking")
-            if (parkObj != null && parkObj.has("lat") && parkObj.has("lng")) {
-                val addr: String? = if (parkObj.has("address") && !parkObj.isNull("address")) parkObj.getString("address") else null
-                val parkedAt = parkObj.optLong("timestampMs", 0L).takeIf { it > 0L }
+            parkStaging?.let { (lat, lng, meta) ->
                 parkingManager.saveLocation(
-                    lat = parkObj.optDouble("lat", 0.0),
-                    lng = parkObj.optDouble("lng", 0.0),
-                    customAddress = addr,
-                    timestampMs = parkedAt
+                    lat = lat,
+                    lng = lng,
+                    customAddress = meta.first,
+                    timestampMs = meta.second
                 )
             }
 
@@ -648,12 +670,15 @@ class DataVaultManager private constructor(private val context: Context) {
             obj.optNonNullString("ha")?.let { settings.homeAddress = it }
             obj.optNonNullString("wa")?.let { settings.workAddress = it }
             obj.optNonNullString("pnav")?.let { settings.preferredNavApp = it }
-            if (obj.has("fpr") && !obj.isNull("fpr")) settings.petrolPricePerLiter = obj.getDouble("fpr")
+            if (obj.has("fpr") && !obj.isNull("fpr")) {
+                val fpr = obj.optDouble("fpr", Double.NaN)
+                if (fpr.isFinite() && fpr >= 0.0) settings.petrolPricePerLiter = fpr
+            }
             if (obj.has("dm") && !obj.isNull("dm")) settings.isDarkMode = obj.getBoolean("dm")
             if (obj.has("ac") && !obj.isNull("ac")) settings.isAutoConnectEnabled = obj.getBoolean("ac")
 
             val odo = obj.optDouble("odo", -1.0)
-            if (odo > 0) maintenanceManager.setOdometer(odo)
+            if (odo.isFinite() && odo > 0.0) maintenanceManager.setOdometer(odo)
 
             val dte = obj.optInt("dte", -1)
             if (dte > 0) settings.projectedDteKm = dte

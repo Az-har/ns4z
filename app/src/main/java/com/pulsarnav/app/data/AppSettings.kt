@@ -152,17 +152,17 @@ class AppSettings(context: Context) {
                 return RestoreAction.Skip
             }
             fun asInt(def: Int = 0): Int = when (value) {
-                is Number -> value.toInt()
-                is String -> value.toIntOrNull() ?: value.toDoubleOrNull()?.toInt() ?: def
+                is Number -> value.toDouble().takeIf { it.isFinite() }?.toInt() ?: def
+                is String -> value.toIntOrNull() ?: value.toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt() ?: def
                 else -> def
             }
             fun asFloat(def: Float = 0f): Float = when (value) {
-                is Number -> value.toFloat()
-                is String -> value.toFloatOrNull() ?: def
+                is Number -> value.toFloat().takeIf { it.isFinite() } ?: def
+                is String -> value.toFloatOrNull()?.takeIf { it.isFinite() } ?: def
                 else -> def
             }
             fun asLong(def: Long = 0L): Long = when (value) {
-                is Number -> value.toLong()
+                is Number -> value.toDouble().takeIf { it.isFinite() }?.toLong() ?: def
                 is String -> value.toLongOrNull() ?: def
                 else -> def
             }
@@ -173,15 +173,16 @@ class AppSettings(context: Context) {
                 else -> def
             }
             return when (key) {
-                KEY_PETROL_PRICE, KEY_FUEL_LITERS -> RestoreAction.PutFloat(asFloat())
-                KEY_PROJECTED_DTE, KEY_FUEL_PERCENT -> RestoreAction.PutInt(asInt())
+                KEY_PETROL_PRICE, KEY_FUEL_LITERS -> RestoreAction.PutFloat(asFloat().coerceAtLeast(0f))
+                KEY_PROJECTED_DTE -> RestoreAction.PutInt(asInt().coerceAtLeast(0))
+                KEY_FUEL_PERCENT -> RestoreAction.PutInt(asInt().coerceIn(0, 100))
                 KEY_CUSTOM_ACCENT_RED, KEY_CUSTOM_ACCENT_GREEN, KEY_CUSTOM_ACCENT_BLUE ->
                     RestoreAction.PutInt(asInt().coerceIn(0, 255))
                 KEY_NAV_V2_ROUTE_MODE -> RestoreAction.PutInt(asInt().coerceIn(0, 3))
                 KEY_NAV_V2_UNITS -> RestoreAction.PutInt(asInt().coerceIn(0, 1))
                 KEY_NAV_V2_AVOID_BITMASK -> RestoreAction.PutInt(asInt() and 0x0F)
                 KEY_TFT_MAP_ZOOM -> RestoreAction.PutInt(asInt().coerceIn(12, 18))
-                KEY_LAST_SYNC_MS -> RestoreAction.PutLong(asLong())
+                KEY_LAST_SYNC_MS -> RestoreAction.PutLong(asLong().coerceAtLeast(0L))
                 KEY_DOC_RC_PATH, KEY_DOC_INSURANCE_PATH, KEY_DOC_PUC_PATH -> {
                     val path = value.toString()
                     if (path.isNotBlank() && fileExists(path)) RestoreAction.PutString(path) else RestoreAction.Remove
@@ -219,13 +220,14 @@ class AppSettings(context: Context) {
 
     fun getSafeFloat(key: String, defValue: Float): Float {
         return try {
-            prefs.getFloat(key, defValue)
+            prefs.getFloat(key, defValue).takeIf { it.isFinite() } ?: defValue
         } catch (_: ClassCastException) {
             try {
                 val raw = prefs.all[key]
                 val parsed = (raw as? Number)?.toFloat() ?: raw?.toString()?.toFloatOrNull() ?: defValue
-                prefs.edit().putFloat(key, parsed).apply()
-                parsed
+                val safe = parsed.takeIf { it.isFinite() } ?: defValue
+                prefs.edit().putFloat(key, safe).apply()
+                safe
             } catch (_: Exception) {
                 defValue
             }
@@ -238,7 +240,9 @@ class AppSettings(context: Context) {
         } catch (_: ClassCastException) {
             try {
                 val raw = prefs.all[key]
-                val parsed = (raw as? Number)?.toInt() ?: raw?.toString()?.toIntOrNull() ?: defValue
+                val parsed = (raw as? Number)?.toDouble()?.takeIf { it.isFinite() }?.toInt()
+                    ?: raw?.toString()?.let { s -> s.toIntOrNull() ?: s.toDoubleOrNull()?.takeIf { it.isFinite() }?.toInt() }
+                    ?: defValue
                 prefs.edit().putInt(key, parsed).apply()
                 parsed
             } catch (_: Exception) {
@@ -271,7 +275,7 @@ class AppSettings(context: Context) {
                 val parsed = when (raw) {
                     is Boolean -> raw
                     is Number -> raw.toInt() != 0
-                    is String -> raw.toBoolean()
+                    is String -> raw.equals("true", ignoreCase = true) || raw == "1"
                     else -> defValue
                 }
                 prefs.edit().putBoolean(key, parsed).apply()
@@ -287,7 +291,9 @@ class AppSettings(context: Context) {
             prefs.getString(key, defValue) ?: defValue
         } catch (_: ClassCastException) {
             try {
-                val parsed = prefs.all[key]?.toString() ?: defValue
+                val raw = prefs.all[key]
+                if (raw is Set<*>) return defValue
+                val parsed = raw?.toString() ?: defValue
                 prefs.edit().putString(key, parsed).apply()
                 parsed
             } catch (_: Exception) {
@@ -395,11 +401,13 @@ class AppSettings(context: Context) {
     var petrolPricePerLiter: Double
         get() {
             val stored = getSafeFloat(KEY_PETROL_PRICE, -1f)
-            if (stored > 0f) return stored.toDouble()
+            if (stored.isFinite() && stored > 0f) return stored.toDouble()
             return VehicleCatalog.getCountryByCode(selectedCountryCode).defaultFuelPrice
         }
         set(value) {
-            prefs.edit().putFloat(KEY_PETROL_PRICE, value.toFloat()).apply()
+            if (value.isFinite() && value >= 0.0) {
+                prefs.edit().putFloat(KEY_PETROL_PRICE, value.toFloat()).apply()
+            }
         }
 
     val currentCurrencySymbol: String
@@ -518,9 +526,10 @@ class AppSettings(context: Context) {
         }
 
     var fuelLevelLiters: Float
-        get() = getSafeFloat(KEY_FUEL_LITERS, 0.0f)
+        get() = getSafeFloat(KEY_FUEL_LITERS, 0.0f).coerceAtLeast(0.0f)
         set(value) {
-            prefs.edit().putFloat(KEY_FUEL_LITERS, value).apply()
+            val safe = if (value.isFinite()) value.coerceAtLeast(0.0f) else 0.0f
+            prefs.edit().putFloat(KEY_FUEL_LITERS, safe).apply()
         }
 
     var lastSyncedTimestampMs: Long

@@ -49,6 +49,7 @@ class TftNavV2Controller(private val context: Context) {
     private val legacyGeocodeExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "NavV2GeocodeThread").apply { isDaemon = true }
     }
+    private val legacyGeocodeInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private val failedGeocodeCooldownMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     @Volatile
@@ -327,22 +328,37 @@ class TftNavV2Controller(private val context: Context) {
             val geocoder = Geocoder(context, Locale.getDefault())
             val list: List<Address>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val latch = CountDownLatch(1)
-                var resolved: List<Address>? = null
-                geocoder.getFromLocationName(addressText, 1) { addresses ->
-                    resolved = addresses
-                    latch.countDown()
-                }
-                latch.await(1500L, TimeUnit.MILLISECONDS)
-                resolved
+                val resolved = java.util.concurrent.atomic.AtomicReference<List<Address>?>(null)
+                geocoder.getFromLocationName(addressText, 1, object : Geocoder.GeocodeListener {
+                    override fun onGeocode(addresses: MutableList<Address>) {
+                        resolved.set(addresses)
+                        latch.countDown()
+                    }
+
+                    override fun onError(errorMessage: String?) {
+                        latch.countDown()
+                    }
+                })
+                if (latch.await(1500L, TimeUnit.MILLISECONDS)) resolved.get() else null
             } else {
-                val future = legacyGeocodeExecutor.submit<List<Address>?> {
-                    geocoder.getFromLocationName(addressText, 1)
-                }
-                try {
-                    future.get(1500L, TimeUnit.MILLISECONDS)
-                } catch (e: Exception) {
-                    future.cancel(true)
+                if (!legacyGeocodeInFlight.compareAndSet(false, true)) {
                     null
+                } else {
+                    val future = legacyGeocodeExecutor.submit<List<Address>?> {
+                        try {
+                            geocoder.getFromLocationName(addressText, 1)
+                        } finally {
+                            legacyGeocodeInFlight.set(false)
+                        }
+                    }
+                    try {
+                        future.get(1500L, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        null
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
             }
             val first = list?.firstOrNull()

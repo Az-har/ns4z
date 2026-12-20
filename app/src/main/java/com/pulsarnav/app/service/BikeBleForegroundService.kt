@@ -240,6 +240,11 @@ class BikeBleForegroundService : Service {
         createNotificationChannel()
         initCallManagerIfPermitted()
         try {
+            com.pulsarnav.app.telemetry.PhoneTelemetryManager.getInstance(this).initialize()
+        } catch (e: Exception) {
+            Log.w(TAG, "PhoneTelemetryManager init in service error: ${e.message}")
+        }
+        try {
             val filter = android.content.IntentFilter(Intent.ACTION_SCREEN_OFF)
             ContextCompat.registerReceiver(this, screenLockReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
             isScreenLockReceiverRegistered = true
@@ -305,7 +310,11 @@ class BikeBleForegroundService : Service {
                 isWifiMirrorActive = true
                 isMediaProjectionActive = false
                 updateWakeLock()
-                promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)
+                if (!promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)) {
+                    isWifiMirrorActive = false
+                    updateWakeLock()
+                    return START_NOT_STICKY
+                }
                 TftWifiMirrorManager.getInstance(this).startPreferredHeadlessMirroring()
             }
             ACTION_START_TFT_LIVE_CAST -> {
@@ -316,7 +325,12 @@ class BikeBleForegroundService : Service {
                     isMediaProjectionActive = true
                     updateWakeLock()
                     // Android 14+ requires startForeground with MEDIA_PROJECTION BEFORE getMediaProjection().
-                    promoteToForeground(includeMediaProjection = true, allowWifiWithoutBt = true)
+                    if (!promoteToForeground(includeMediaProjection = true, allowWifiWithoutBt = true)) {
+                        isMediaProjectionActive = false
+                        isWifiMirrorActive = false
+                        updateWakeLock()
+                        return START_NOT_STICKY
+                    }
                     val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
                     val projection = try {
                         mpm?.getMediaProjection(resultCode, data)
@@ -342,14 +356,22 @@ class BikeBleForegroundService : Service {
                     } else {
                         Log.w(TAG, "MediaProjection handle was null; falling back to Live Map / HUD")
                         isMediaProjectionActive = false
-                        promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)
+                        if (!promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)) {
+                            isWifiMirrorActive = false
+                            updateWakeLock()
+                            return START_NOT_STICKY
+                        }
                         TftWifiMirrorManager.getInstance(this).startPreferredHeadlessMirroring()
                     }
                 } else {
                     isWifiMirrorActive = true
                     isMediaProjectionActive = false
                     updateWakeLock()
-                    promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)
+                    if (!promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)) {
+                        isWifiMirrorActive = false
+                        updateWakeLock()
+                        return START_NOT_STICKY
+                    }
                     TftWifiMirrorManager.getInstance(this).startPreferredHeadlessMirroring()
                 }
             }
@@ -383,8 +405,15 @@ class BikeBleForegroundService : Service {
                 } else {
                     com.pulsarnav.app.data.AppSettings.TFT_MODE_HUD
                 }
-                TftWifiMirrorManager.getInstance(this).switchHeadlessModeIfActive(next)
-                promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)
+                val wifiMgr = TftWifiMirrorManager.getInstance(this)
+                appSettings.tftMirrorMode = next
+                if (isMediaProjectionActive) {
+                    dropMediaProjectionInternal(keepWifi = true)
+                    wifiMgr.startPreferredHeadlessMirroring()
+                } else {
+                    wifiMgr.switchHeadlessModeIfActive(next)
+                    promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)
+                }
             }
             ACTION_RECENTER_TFT_MAP -> {
                 if (!isRunning) {
@@ -422,6 +451,12 @@ class BikeBleForegroundService : Service {
                 )
             }
             else -> {
+                if (intent == null && !isWifiMirrorActive && !isNavLocationActive && isBleIdleForService()) {
+                    Log.d(TAG, "Ignoring idle null-intent service restart")
+                    isRunning = false
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 updateWakeLock()
                 val started = promoteToForeground(
                     includeMediaProjection = isMediaProjectionActive,
@@ -433,7 +468,7 @@ class BikeBleForegroundService : Service {
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun isBleIdleForService(): Boolean {
@@ -569,6 +604,9 @@ class BikeBleForegroundService : Service {
                         }
                     } catch (e: Exception) {
                         Log.w(TAG, "Screen-off/background FGS type update skipped (foreground status preserved): ${e.message}")
+                        if (allowLocationOnly && !isNavLocationActive) {
+                            return false
+                        }
                     }
                 }
                 return true

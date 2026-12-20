@@ -75,7 +75,10 @@ class ClusterPhonebookManager private constructor(private val context: Context) 
 
     @SuppressLint("Range")
     fun queryFavoriteContacts(maxCount: Int = MAX_CLUSTER_ENTRIES): List<ClusterContactEntry> {
-        if (!hasReadContactsPermission()) return emptyList()
+        if (!hasReadContactsPermission()) {
+            cachedFavs.set(emptyList())
+            return emptyList()
+        }
         val results = ArrayList<ClusterContactEntry>(maxCount)
         val seenNumbers = HashSet<String>()
         val projection = arrayOf(
@@ -116,7 +119,11 @@ class ClusterPhonebookManager private constructor(private val context: Context) 
 
     @SuppressLint("Range")
     fun queryRecentCalls(maxCount: Int = MAX_CLUSTER_ENTRIES): List<ClusterRecentCallEntry> {
-        if (!hasReadCallLogPermission()) return emptyList()
+        if (!hasReadCallLogPermission()) {
+            cachedRecents.set(emptyList())
+            cachedMissed.set(emptyList())
+            return emptyList()
+        }
         val results = ArrayList<ClusterRecentCallEntry>(maxCount)
         val missedOnly = ArrayList<ClusterRecentCallEntry>(maxCount)
         val seenAll = HashSet<String>()

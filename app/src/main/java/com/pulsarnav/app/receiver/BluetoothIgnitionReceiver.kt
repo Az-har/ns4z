@@ -61,7 +61,14 @@ class BluetoothIgnitionReceiver : BroadcastReceiver() {
                 }
                 Log.i(TAG, "Cluster Ignition ON ($deviceName)! Starting Keep-Alive BLE Service & Auto-Connect...")
                 BikeBleForegroundService.start(context)
-                bleManager.startAutoConnect(force = true)
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                val canRunScan = BikeBleForegroundService.isRunning() ||
+                    pm?.isIgnoringBatteryOptimizations(context.packageName) == true
+                if (canRunScan) {
+                    bleManager.startAutoConnect(force = true)
+                } else {
+                    Log.w(TAG, "Skipping background auto-connect scan: FGS not started and battery optimization not exempted")
+                }
             }
 
             BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
@@ -77,11 +84,14 @@ class BluetoothIgnitionReceiver : BroadcastReceiver() {
     }
 
     private fun isBikeDevice(name: String, address: String, context: Context): Boolean {
-        val savedMac = AppSettings.getInstance(context).lastConnectedBikeMac
+        val savedMac = AppSettings.getInstance(context).lastConnectedBikeMac.ifBlank {
+            context.getSharedPreferences("pulsarnav_prefs", Context.MODE_PRIVATE)
+                .getString("last_connected_bike_address", null).orEmpty()
+        }
         if (savedMac.isNotBlank() && address.equals(savedMac, ignoreCase = true)) {
             return true
         }
         val lower = name.lowercase()
-        return lower.contains("bajaj") || lower.contains("pulsar") || lower.contains("rouser") || lower.contains("ns400")
+        return lower.contains("bajaj") || lower.contains("pulsar") || lower.contains("rouser") || lower.contains("ns400") || lower.contains("1854")
     }
 }

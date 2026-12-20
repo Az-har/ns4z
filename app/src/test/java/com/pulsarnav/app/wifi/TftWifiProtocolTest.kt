@@ -361,4 +361,12 @@ class TftWifiProtocolTest {
             }
         }
     }
+
+    @Test
+    fun navV2IndexedPlace_rejectsNaNAndInfinityCoordinates() {
+        assertFalse(NavV2IndexedPlace(0, "BadNaN", Double.NaN, 77.0).hasCoordinates())
+        assertFalse(NavV2IndexedPlace(0, "BadInf", 12.9, Double.POSITIVE_INFINITY).hasCoordinates())
+        assertFalse(NavV2IndexedPlace(0, "Zero", 0.0, 0.0).hasCoordinates())
+        assertTrue(NavV2IndexedPlace(0, "Valid", 12.97, 77.59).hasCoordinates())
+    }
 }

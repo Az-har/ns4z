@@ -138,6 +138,7 @@ class MainActivity : AppCompatActivity() {
     private var currentTheme: CockpitTheme = getThemeDefinition(AppSettings.THEME_WINE_RED, isLightMode = false)
 
     private var pendingDocType: String? = null
+    private val docUploadSeq = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>()
     private var isBindingToggles: Boolean = false
     private var activeGloveboxSheet: BottomSheetDialog? = null
     private var activeGloveboxView: View? = null
@@ -164,7 +165,9 @@ class MainActivity : AppCompatActivity() {
     private val documentPicker = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        uri?.let { saveUploadedDocument(it, pendingDocType) }
+        val docType = pendingDocType
+        pendingDocType = null
+        uri?.let { saveUploadedDocument(it, docType) }
     }
 
     private val vaultFilePicker = registerForActivityResult(
@@ -529,11 +532,15 @@ class MainActivity : AppCompatActivity() {
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         updateHardwareReadinessUi()
+        TftWifiMirrorManager.getInstance(this).setDebugPreviewVisible(
+            isAccountTabVisible.value || fullscreenTftDialog?.isShowing == true
+        )
     }
 
     override fun onStop() {
         statusDotAnimator?.cancel()
         statusDotAnimator = null
+        TftWifiMirrorManager.getInstance(this).setDebugPreviewVisible(false)
         try {
             unregisterReceiver(hardwareStateReceiver)
         } catch (_: Exception) {}
@@ -587,10 +594,10 @@ class MainActivity : AppCompatActivity() {
             fullscreenBitmapSlots.fill(null)
         }
         if (!isChangingConfigurations) {
-            TftWifiMirrorManager.getInstance(this).stopLocalDebugPreview()
-        }
-        if (isFinishing && !isChangingConfigurations) {
-            DataVaultManager.getInstance(this).clearExportCache()
+            TftWifiMirrorManager.getInstance(this).apply {
+                setDebugPreviewVisible(false)
+                stopLocalDebugPreview()
+            }
         }
         super.onDestroy()
     }
@@ -1201,8 +1208,8 @@ class MainActivity : AppCompatActivity() {
         btnSave?.setOnClickListener {
             provideHapticFeedback()
             val enteredDte = (etDte?.text?.toString()?.trim()?.toIntOrNull() ?: appSettings.projectedDteKm).coerceAtLeast(0)
-            val enteredOdo = (parseDecimal(etOdo?.text) ?: currentOdo).coerceAtLeast(0.0)
-            val enteredLiters = ((parseDecimal(etFuel?.text)?.toFloat()) ?: appSettings.fuelLevelLiters).coerceIn(0.0f, tankMax)
+            val enteredOdo = (parseDecimal(etOdo?.text)?.takeIf { it.isFinite() } ?: currentOdo).coerceAtLeast(0.0)
+            val enteredLiters = (parseDecimal(etFuel?.text)?.toFloat()?.takeIf { it.isFinite() } ?: appSettings.fuelLevelLiters).coerceIn(0.0f, tankMax)
             val percent = ((enteredLiters / tankMax) * 100f).roundToInt().coerceIn(0, 100)
 
             appSettings.projectedDteKm = enteredDte
@@ -2598,8 +2605,10 @@ class MainActivity : AppCompatActivity() {
         activeGloveboxSheet = sheet
         activeGloveboxView = view
         sheet.setOnDismissListener {
-            activeGloveboxSheet = null
-            activeGloveboxView = null
+            if (activeGloveboxSheet === sheet) {
+                activeGloveboxSheet = null
+                activeGloveboxView = null
+            }
         }
 
         bindGloveboxData(view, sheet)
@@ -2897,34 +2906,53 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveUploadedDocument(uri: Uri, docType: String?) {
-        if (docType == null) return
+        if (docType != "rc" && docType != "insurance" && docType != "puc") return
+        val uploadSeq = docUploadSeq.getOrPut(docType) { java.util.concurrent.atomic.AtomicLong(0L) }.incrementAndGet()
         val maxBytes = 20L * 1024L * 1024L
         lifecycleScope.launch {
             var targetFile: File? = null
             try {
                 val createdFile = withContext(Dispatchers.IO) {
                     val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                    val displayNameExt = try {
+                        contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                            ?.use { c ->
+                                if (c.moveToFirst()) {
+                                    c.getString(0)?.substringAfterLast('.', "")?.lowercase(Locale.US)?.takeIf { it.length in 2..5 }
+                                } else null
+                            }
+                    } catch (_: Exception) {
+                        null
+                    }
                     val mappedExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-                    val extension = when {
-                        !mappedExt.isNullOrBlank() && mappedExt.length <= 5 -> mappedExt.lowercase(Locale.US)
+                    var extension = when {
                         mime.contains("pdf", ignoreCase = true) -> "pdf"
                         mime.contains("png", ignoreCase = true) -> "png"
                         mime.contains("webp", ignoreCase = true) -> "webp"
+                        !mappedExt.isNullOrBlank() && mappedExt.length <= 5 && mappedExt != "bin" -> mappedExt.lowercase(Locale.US)
+                        displayNameExt in setOf("pdf", "png", "webp", "jpg", "jpeg") -> displayNameExt!!
                         else -> "jpg"
                     }
                     val docsDir = File(filesDir, "documents").apply { mkdirs() }
-                    val file = File(docsDir, "${docType}_${System.currentTimeMillis()}.$extension")
-                    targetFile = file
+                    val tmpFile = File(docsDir, "${docType}_${System.currentTimeMillis()}_${uploadSeq}.tmp")
+                    targetFile = tmpFile
 
                     val input = contentResolver.openInputStream(uri)
                         ?: throw java.io.IOException("Unable to read selected document")
+                    var isPdfMagic = false
                     input.use { stream ->
-                        file.outputStream().use { output ->
+                        tmpFile.outputStream().use { output ->
                             val buf = ByteArray(16 * 1024)
                             var total = 0L
+                            var checkedMagic = false
                             while (true) {
                                 val read = stream.read(buf)
                                 if (read < 0) break
+                                if (!checkedMagic && read >= 4) {
+                                    checkedMagic = true
+                                    isPdfMagic = buf[0] == '%'.code.toByte() && buf[1] == 'P'.code.toByte() &&
+                                        buf[2] == 'D'.code.toByte() && buf[3] == 'F'.code.toByte()
+                                }
                                 total += read
                                 if (total > maxBytes) {
                                     throw java.io.IOException("Document exceeds 20 MB limit")
@@ -2933,10 +2961,21 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     }
-                    file
+                    if (isPdfMagic) extension = "pdf"
+                    val finalFile = File(docsDir, "${docType}_${System.currentTimeMillis()}.$extension")
+                    if (tmpFile.renameTo(finalFile)) {
+                        targetFile = finalFile
+                        finalFile
+                    } else {
+                        tmpFile
+                    }
                 }
 
-                if (isDestroyed || isFinishing) return@launch
+                val isLatest = uploadSeq == docUploadSeq[docType]?.get()
+                if (isDestroyed || isFinishing || !isLatest) {
+                    withContext(Dispatchers.IO) { createdFile.takeIf { it.exists() }?.delete() }
+                    return@launch
+                }
                 val oldPath = when (docType) {
                     "rc" -> appSettings.docRcPath.also { appSettings.docRcPath = createdFile.absolutePath }
                     "insurance" -> appSettings.docInsurancePath.also { appSettings.docInsurancePath = createdFile.absolutePath }
@@ -2952,9 +2991,14 @@ class MainActivity : AppCompatActivity() {
 
                 recordSyncTime()
                 updateDocumentsSummary()
-                activeGloveboxView?.let { v -> activeGloveboxSheet?.let { s -> bindGloveboxData(v, s) } }
+                activeGloveboxView?.let { v ->
+                    activeGloveboxSheet?.takeIf { it.isShowing }?.let { s -> bindGloveboxData(v, s) }
+                }
                 provideHapticFeedback()
                 showFeedback("Document uploaded successfully!")
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                targetFile?.takeIf { it.exists() }?.delete()
+                throw ce
             } catch (e: Exception) {
                 targetFile?.takeIf { it.exists() }?.delete()
                 if (!isDestroyed && !isFinishing) {
@@ -3867,9 +3911,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dialEmergencyNumber(number: String) {
-        val cleanNumber = number.filter { it.isDigit() || it == '+' }
+        val cleanNumber = number.filter { it.isDigit() || it == '+' || it == '#' }
         try {
-            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanNumber"))
+            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(cleanNumber)}"))
             startActivity(intent)
         } catch (e: Exception) {
             showFeedback("Could not open dialer for $cleanNumber", isAlert = true)
@@ -3966,24 +4010,37 @@ class MainActivity : AppCompatActivity() {
             }
 
             val (freshPreview, _) = EmergencySosMessenger.buildSosMessageFromAppState(this, appSettings)
+            var isSosDispatching = false
+            val appCtx = applicationContext
             val dispatchDirectOrFallback = {
-                lifecycleScope.launch {
-                    val result = withContext(Dispatchers.IO) {
-                        EmergencySosMessenger.sendSosToIce(this@MainActivity, appSettings)
-                    }
-                    if (isDestroyed || isFinishing) return@launch
-                    when (result) {
-                        is SosDispatchResult.SentDirect -> {
-                            if (dialog.isShowing) dialog.dismiss()
-                            val gpsNote = if (result.hasLocationFix) "with GPS pin" else "without GPS lock"
-                            showFeedback("SOS SMS sent $gpsNote to $iceName (${result.destinationPhone})")
+                if (!isSosDispatching) {
+                    isSosDispatching = true
+                    cardSosSendSms.isEnabled = false
+                    lifecycleScope.launch {
+                        val result = try {
+                            withContext(Dispatchers.IO) {
+                                EmergencySosMessenger.sendSosToIce(appCtx, appSettings)
+                            }
+                        } finally {
+                            isSosDispatching = false
+                            if (!isDestroyed && !isFinishing) {
+                                cardSosSendSms.isEnabled = true
+                            }
                         }
-                        is SosDispatchResult.FallbackComposerOpened -> {
-                            if (dialog.isShowing) dialog.dismiss()
-                            showFeedback(result.reason)
-                        }
-                        is SosDispatchResult.Failed -> {
-                            showFeedback(result.reason, isAlert = true)
+                        if (isDestroyed || isFinishing) return@launch
+                        when (result) {
+                            is SosDispatchResult.SentDirect -> {
+                                if (dialog.isShowing) dialog.dismiss()
+                                val gpsNote = if (result.hasLocationFix) "with GPS pin" else "without GPS lock"
+                                showFeedback("SOS SMS sent $gpsNote to $iceName (${result.destinationPhone})")
+                            }
+                            is SosDispatchResult.FallbackComposerOpened -> {
+                                if (dialog.isShowing) dialog.dismiss()
+                                showFeedback(result.reason)
+                            }
+                            is SosDispatchResult.Failed -> {
+                                showFeedback(result.reason, isAlert = true)
+                            }
                         }
                     }
                 }
@@ -4235,12 +4292,14 @@ class MainActivity : AppCompatActivity() {
                 val file = withContext(Dispatchers.IO) {
                     manager.exportVaultToFile(passphrase, allowUnencrypted = allowUnencrypted)
                 }
-                android.util.Log.i("PulsarNav", "Vault file created: ${file.absolutePath}, size=${file.length()} bytes")
+                android.util.Log.i("PulsarNav", "Vault file created (${file.length()} bytes)")
                 val chooser = manager.createVaultShareIntent(file)
                 startActivity(chooser)
                 showFeedback(if (passphrase != null) "Encrypted .pnav vault exported" else "Plaintext .pnav.json vault exported")
-            } catch (e: Throwable) {
-                android.util.Log.e("PulsarNav", "Export failed", e)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                android.util.Log.e("PulsarNav", "Export failed: ${e.javaClass.simpleName}")
                 showFeedback("Export failed: ${e.message}", isAlert = true)
             }
         }
@@ -4263,7 +4322,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private suspend fun readTextFromUriSafe(uri: Uri): String? = withContext(Dispatchers.IO) {
-        android.util.Log.i("PulsarNav", "Reading vault text from URI: $uri, scheme: ${uri.scheme}")
+        android.util.Log.i("PulsarNav", "Reading vault text (scheme=${uri.scheme})")
         try {
             contentResolver.openInputStream(uri)?.use { stream ->
                 val content = readBoundedText(stream)
@@ -4272,7 +4331,7 @@ class MainActivity : AppCompatActivity() {
         } catch (e: IllegalArgumentException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.w("PulsarNav", "openInputStream failed for $uri: ${e.message}")
+            android.util.Log.w("PulsarNav", "openInputStream failed: ${e.javaClass.simpleName}")
         }
 
         if (uri.scheme == ContentResolver.SCHEME_FILE) {
@@ -4289,7 +4348,7 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: IllegalArgumentException) {
                     throw e
                 } catch (e: Exception) {
-                    android.util.Log.w("PulsarNav", "Direct file read failed for $filePath: ${e.message}")
+                    android.util.Log.w("PulsarNav", "Direct file read failed: ${e.javaClass.simpleName}")
                 }
             }
         }
@@ -4388,6 +4447,7 @@ class MainActivity : AppCompatActivity() {
             val result = withContext(Dispatchers.Default) {
                 DataVaultManager.getInstance(this@MainActivity).importVaultFromInput(rawContent, passphrase)
             }
+            if (isDestroyed || isFinishing) return@launch
             result.onSuccess { summary ->
                 val name = summary.riderName.ifBlank { summary.bikeName.ifBlank { "Bike" } }
                 showFeedback("Vault Restored: ${summary.tripsImported} trips, ${summary.fuelEntriesImported} fuel logs for $name")
@@ -4410,7 +4470,7 @@ class MainActivity : AppCompatActivity() {
     private fun importVaultFromUri(uri: Uri) {
         lifecycleScope.launch {
             try {
-                android.util.Log.i("PulsarNav", "Importing vault from URI: $uri")
+                android.util.Log.i("PulsarNav", "Importing vault from selected URI (scheme=${uri.scheme})")
                 val rawContent = readTextFromUriSafe(uri)
                 if (!rawContent.isNullOrBlank()) {
                     executeVaultImport(rawContent, passphrase = null)
@@ -4535,6 +4595,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (androidx.appcompat.app.AppCompatDelegate.getDefaultNightMode() != desiredNightMode) {
             androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(desiredNightMode)
+            return
         }
         updateFuelPriceUi()
         updateBikeInfoDisplay()
@@ -5102,7 +5163,10 @@ class MainActivity : AppCompatActivity() {
             val cost = parseDecimal(etCost?.text)
             val enteredRate = parseDecimal(etRate?.text)?.takeIf { it > 0.0 } ?: activeRate()
 
-            if (odo == null || odo <= 0.0 || liters == null || liters <= 0.0 || cost == null || cost < 0.0) {
+            if (odo == null || !odo.isFinite() || odo <= 0.0 ||
+                liters == null || !liters.isFinite() || liters <= 0.0 ||
+                cost == null || !cost.isFinite() || cost < 0.0
+            ) {
                 showFeedback("Enter valid Odometer, Litres (> 0), and Cost.", isAlert = true)
                 return@setOnClickListener
             }
@@ -7384,8 +7448,11 @@ class MainActivity : AppCompatActivity() {
         // Smart Clipboard Banner: detect copied Google Maps share links or lat,lng coordinates
         if (initialInput.isNullOrBlank()) {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+            val desc = cm?.primaryClipDescription
+            val isSensitive = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                desc?.extras?.getBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE) == true
             val clipText = try {
-                if (cm?.primaryClipDescription?.hasMimeType("text/*") == true) {
+                if (!isSensitive && desc?.hasMimeType("text/*") == true) {
                     cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
                 } else {
                     null

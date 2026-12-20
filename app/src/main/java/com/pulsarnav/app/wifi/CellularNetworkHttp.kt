@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object CellularNetworkHttp {
 
-    const val USER_AGENT = "NS4Z-Android/1.4.4 (https://github.com/Az-har/ns4z)"
+    const val USER_AGENT = "NS4Z-Android/1.4.5 (https://github.com/Az-har/ns4z)"
 
     @Volatile
     private var cachedCellularNetwork: Network? = null
@@ -48,7 +48,8 @@ object CellularNetworkHttp {
                 try { conn.errorStream?.close() } catch (_: Exception) {}
                 return@withHttpConnection null
             }
-            String(readBounded(conn.inputStream, maxBytes), StandardCharsets.UTF_8)
+            val bytes = readBounded(conn.inputStream, maxBytes, allowTruncate = false) ?: return@withHttpConnection null
+            String(bytes, StandardCharsets.UTF_8)
         }
     }
 
@@ -61,8 +62,11 @@ object CellularNetworkHttp {
         headers: Map<String, String> = emptyMap()
     ): ByteArray? {
         return withHttpConnection(context, url, "GET", connectTimeoutMs, readTimeoutMs, headers) { conn ->
-            if (conn.responseCode !in 200..299) return@withHttpConnection null
-            readBounded(conn.inputStream, maxBytes)
+            if (conn.responseCode !in 200..299) {
+                try { conn.errorStream?.close() } catch (_: Exception) {}
+                return@withHttpConnection null
+            }
+            readBounded(conn.inputStream, maxBytes, allowTruncate = false)
         }
     }
 
@@ -89,7 +93,8 @@ object CellularNetworkHttp {
                 try { conn.errorStream?.close() } catch (_: Exception) {}
                 return@withHttpConnection null
             }
-            String(readBounded(conn.inputStream, 512 * 1024), StandardCharsets.UTF_8)
+            val bytes = readBounded(conn.inputStream, 512 * 1024, allowTruncate = false) ?: return@withHttpConnection null
+            String(bytes, StandardCharsets.UTF_8)
         }
     }
 
@@ -120,7 +125,10 @@ object CellularNetworkHttp {
                     conn.setRequestProperty("User-Agent", USER_AGENT)
                     val code = conn.responseCode
                     if (code in 300..399) {
-                        val location = conn.getHeaderField("Location")?.trim() ?: break
+                        val location = conn.getHeaderField("Location")?.trim()
+                        try { conn.inputStream?.close() } catch (_: Exception) {}
+                        try { conn.errorStream?.close() } catch (_: Exception) {}
+                        if (location == null) break
                         val (nextTarget, continueHttp) = resolveRedirectTarget(current, location)
                         current = nextTarget
                         if (!continueHttp) break
@@ -129,18 +137,29 @@ object CellularNetworkHttp {
                     if (code in 200..299) {
                         val ct = conn.contentType.orEmpty()
                         if (ct.contains("text/html", ignoreCase = true)) {
-                            val headBytes = readBounded(conn.inputStream, 32 * 1024)
-                            val html = String(headBytes, StandardCharsets.UTF_8)
-                            val metaUrl = extractMetaUrlFromHtml(html)
-                            if (!metaUrl.isNullOrBlank() && metaUrl != current) {
-                                current = metaUrl
+                            val headBytes = readBounded(conn.inputStream, 32 * 1024, allowTruncate = true)
+                            if (headBytes != null) {
+                                val html = String(headBytes, StandardCharsets.UTF_8)
+                                val metaUrl = extractMetaUrlFromHtml(html)
+                                if (!metaUrl.isNullOrBlank() && metaUrl != current) {
+                                    current = metaUrl
+                                }
                             }
+                        } else {
+                            try { conn.inputStream?.close() } catch (_: Exception) {}
                         }
+                    } else {
+                        try { conn.errorStream?.close() } catch (_: Exception) {}
                     }
                     break
                 } catch (_: Exception) {
-                    if (network != null && cachedCellularNetwork == network) {
-                        cachedCellularNetwork = null
+                    val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    if (network != null && cm != null) {
+                        synchronized(pinLock) {
+                            if (cachedCellularNetwork == network && cm.getNetworkCapabilities(network) == null) {
+                                cachedCellularNetwork = null
+                            }
+                        }
                     }
                     break
                 } finally {
@@ -301,7 +320,7 @@ object CellularNetworkHttp {
         }
         val existingCell = findExistingCellularInternet(cm)
         if (existingCell != null) {
-            cachedCellularNetwork = existingCell
+            synchronized(pinLock) { cachedCellularNetwork = existingCell }
             return block(existingCell)
         }
 
@@ -323,6 +342,13 @@ object CellularNetworkHttp {
                     if (persistentCellCallback != null && activeLatch != null) {
                         waitLatch = activeLatch
                     } else {
+                        val prevCb = persistentCellCallback
+                        val prevCm = persistentCellCm
+                        persistentCellCallback = null
+                        persistentCellCm = null
+                        if (prevCb != null && prevCm != null) {
+                            try { prevCm.unregisterNetworkCallback(prevCb) } catch (_: Exception) {}
+                        }
                         val newLatch = CountDownLatch(1)
                         val req = NetworkRequest.Builder()
                             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -377,6 +403,8 @@ object CellularNetworkHttp {
                     }
                 }
                 waitLatch.await(2200L, TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             } catch (_: Exception) {
             }
         }
@@ -441,7 +469,7 @@ object CellularNetworkHttp {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
-    private fun readBounded(stream: InputStream, maxBytes: Int): ByteArray {
+    private fun readBounded(stream: InputStream, maxBytes: Int, allowTruncate: Boolean): ByteArray? {
         val out = ByteArrayOutputStream()
         val buf = ByteArray(8192)
         var total = 0
@@ -454,7 +482,12 @@ object CellularNetworkHttp {
                     out.write(buf, 0, allow)
                     total += allow
                 }
-                if (total >= maxBytes) break
+                if (total >= maxBytes) {
+                    if (!allowTruncate && (n > allow || input.read() != -1)) {
+                        return null
+                    }
+                    break
+                }
             }
         }
         return out.toByteArray()

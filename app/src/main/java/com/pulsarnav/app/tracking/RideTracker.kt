@@ -96,18 +96,27 @@ class RideTracker private constructor(private val context: Context) {
         }
     }
 
+    private var rideStartElapsedMs = 0L
+
     private val locationListener = object : LocationListener {
         override fun onLocationChanged(location: Location) {
+            if (location.hasAccuracy() && location.accuracy > 50f) return
             synchronized(stateLock) {
                 if (!isTracking) return
                 val last = lastLocation
                 if (last != null) {
                     val stepDist = last.distanceTo(location)
-                    if (stepDist > 1.0) { // filter GPS jitter
+                    val dtSec = ((location.elapsedRealtimeNanos - last.elapsedRealtimeNanos) / 1_000_000_000.0)
+                        .takeIf { it > 0.05 }
+                        ?: ((location.time - last.time) / 1000.0)
+                    val impliedSpeedMps = if (dtSec > 0.05) stepDist / dtSec else 0.0
+                    if (stepDist > 1.0 && (dtSec <= 0.05 || impliedSpeedMps <= 90.0)) { // filter GPS jitter and tunnel/cell jumps
                         rideDistanceMeters += stepDist
+                    } else if (impliedSpeedMps > 90.0) {
+                        return
                     }
                 }
-                if (location.hasSpeed() && location.speed > topSpeedMps) {
+                if (location.hasSpeed() && location.speed in 0f..90f && location.speed > topSpeedMps) {
                     topSpeedMps = location.speed
                 }
                 lastLocation = location
@@ -134,6 +143,7 @@ class RideTracker private constructor(private val context: Context) {
 
             isTracking = true
             rideStartTimeMs = System.currentTimeMillis()
+            rideStartElapsedMs = android.os.SystemClock.elapsedRealtime()
             rideDistanceMeters = 0.0
             topSpeedMps = 0f
             lastLocation = null
@@ -160,12 +170,15 @@ class RideTracker private constructor(private val context: Context) {
     fun onBikeDisconnected(): Trip? {
         val distanceKm: Double
         val startTime: Long
+        val startElapsed: Long
         val endTime = System.currentTimeMillis()
+        val endElapsed = android.os.SystemClock.elapsedRealtime()
         val topSpeedKmh: Double
         synchronized(stateLock) {
             if (!isTracking) return null
             isTracking = false
             startTime = rideStartTimeMs
+            startElapsed = rideStartElapsedMs
             distanceKm = rideDistanceMeters / 1000.0
             topSpeedKmh = (topSpeedMps * 3.6).coerceAtLeast(0.0)
         }
@@ -175,7 +188,8 @@ class RideTracker private constructor(private val context: Context) {
             lm?.removeUpdates(locationListener)
         } catch (_: Exception) {}
 
-        val durationSec = ((endTime - startTime) / 1000).coerceAtLeast(1)
+        val elapsedMs = if (startElapsed > 0L && endElapsed >= startElapsed) endElapsed - startElapsed else (endTime - startTime)
+        val durationSec = (elapsedMs / 1000L).coerceAtLeast(1L)
         val avgSpeedKmh = if (durationSec > 0) (distanceKm / (durationSec / 3600.0)) else 0.0
 
         if (distanceKm < 0.05) return null // Ignore negligible ignition flickers
@@ -216,20 +230,18 @@ class RideTracker private constructor(private val context: Context) {
             if (added == 0) return 0
             sorted = current.sortedByDescending { it.startTimeMs }
             _tripHistory.value = sorted
+            saveTrips(sorted)
         }
-        saveTrips(sorted)
         return addedCount
     }
 
     private fun saveTrip(trip: Trip) {
-        val updated: List<Trip>
         synchronized(stateLock) {
             val current = _tripHistory.value.toMutableList()
             current.add(0, trip)
-            updated = current
-            _tripHistory.value = updated
+            _tripHistory.value = current
+            saveTrips(current)
         }
-        saveTrips(updated)
     }
 
     private fun saveTrips(trips: List<Trip>) {

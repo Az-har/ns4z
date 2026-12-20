@@ -20,7 +20,7 @@ data class ParsedNavigationStep(
 object GoogleMapsNotificationParser {
 
     private val DIST_REGEX = Pattern.compile("(?i)(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:[.,]\\d+)?)\\s*(km|mi|ft|yd|m)\\b")
-    private val CLOCK_REGEX = Pattern.compile("(\\d{1,2}):(\\d{2})(?:\\s*([ap]m))?", Pattern.CASE_INSENSITIVE)
+    private val CLOCK_REGEX = Pattern.compile("(?<![\\d:])(\\d{1,2}):(\\d{2})(?![\\d:])(?:\\s*([ap])\\.?m\\.?)?", Pattern.CASE_INSENSITIVE)
     private val ETA_MIN_REGEX = Pattern.compile("(\\d+)\\s*min", Pattern.CASE_INSENSITIVE)
     private val ETA_HR_REGEX = Pattern.compile("(\\d+)\\s*(?:hr|hour)", Pattern.CASE_INSENSITIVE)
     private val STREET_META_ONLY_REGEX = Regex("(?i)^(?:\\d+(?:[.,]\\d+)?\\s*(?:km|mi|ft|yd|m|min|hr|hours?)|\\d{1,2}:\\d{2}\\s*(?:[ap]m)?|[\\s·•|,()\\-])+$")
@@ -58,17 +58,37 @@ object GoogleMapsNotificationParser {
             return null // Rerouting
         }
 
-        // 1. Step Distance (check ongoing activity primaryInfo first, then title, then non-summary text)
+        // 1. Step Distance (check ongoing activity primaryInfo first, then title, then non-ETA segments of text)
+        var stepDistSource = ""
         var parsedStepDist = parseDistanceMeters(sPrimaryInfo)
-        if (parsedStepDist < 0) {
+        if (parsedStepDist >= 0) {
+            stepDistSource = sPrimaryInfo
+        } else {
             parsedStepDist = parseDistanceMeters(sTitle)
-        }
-        if (parsedStepDist < 0 &&
-            !sText.contains("•") &&
-            !sText.contains("·") &&
-            !ETA_MIN_REGEX.matcher(sText).find()
-        ) {
-            parsedStepDist = parseDistanceMeters(sText)
+            if (parsedStepDist >= 0) {
+                stepDistSource = sTitle
+            } else if (sText.isNotBlank()) {
+                val segments = sText.split('•', '·', '|', ',').map { it.trim() }.filter { it.isNotEmpty() }
+                val hasEtaSeg = segments.any {
+                    ETA_MIN_REGEX.matcher(it).find() || ETA_HR_REGEX.matcher(it).find() || CLOCK_REGEX.matcher(it).find()
+                }
+                val isBulletTripSummary = (sText.contains('•') || sText.contains('·')) &&
+                    hasEtaSeg &&
+                    segments.all { STREET_META_ONLY_REGEX.matches(it) }
+                if (!isBulletTripSummary) {
+                    for (seg in segments) {
+                        if (ETA_MIN_REGEX.matcher(seg).find() || ETA_HR_REGEX.matcher(seg).find() || CLOCK_REGEX.matcher(seg).find()) {
+                            continue
+                        }
+                        val segDist = parseDistanceMeters(seg)
+                        if (segDist >= 0) {
+                            parsedStepDist = segDist
+                            stepDistSource = seg
+                            break
+                        }
+                    }
+                }
+            }
         }
         val stepDist = parsedStepDist.coerceAtLeast(0)
 
@@ -150,9 +170,7 @@ object GoogleMapsNotificationParser {
         }
 
         val rawDist = when {
-            sPrimaryInfo.isNotBlank() && parseDistanceMeters(sPrimaryInfo) >= 0 -> sPrimaryInfo
-            DIST_REGEX.matcher(sTitle).find() -> sTitle
-            DIST_REGEX.matcher(sText).find() -> sText
+            stepDistSource.isNotBlank() && DIST_REGEX.matcher(stepDistSource).find() -> stepDistSource
             parsedStepDist >= 0 -> "${stepDist} m"
             else -> ""
         }
@@ -217,7 +235,8 @@ object GoogleMapsNotificationParser {
                 s.contains("slight") || s.contains("sharp") ||
                 s.contains("fork") || s.contains("ramp") ||
                 s.contains("roundabout") || s.contains("rotary") ||
-                s.contains("u-turn") || s.contains("uturn")
+                s.contains("u-turn") || s.contains("uturn") ||
+                s.contains("head toward")
 
         val isArrivalKeyword = s == "destination" || s.contains("your destination") ||
                 s.contains("arrived") || s.contains("reached")
@@ -245,6 +264,7 @@ object GoogleMapsNotificationParser {
                 s.contains("slight") || s.contains("sharp") ||
                 s.contains("fork") || s.contains("merge") ||
                 s.contains("u-turn") || s.contains("uturn") ||
+                s.contains("head toward") ||
                 s.contains("ramp") || s.contains("head north") ||
                 s.contains("head south") || s.contains("head east") ||
                 s.contains("head west") || s.contains("head toward") ||
@@ -335,12 +355,12 @@ object GoogleMapsNotificationParser {
         val ampm = m.group(3)?.lowercase()
 
         val isAm = when (ampm) {
-            "am" -> {
-                if (h !in 0..12 || min !in 0..59) return null
+            "a" -> {
+                if (h !in 1..12 || min !in 0..59) return null
                 true
             }
-            "pm" -> {
-                if (h !in 0..12 || min !in 0..59) return null
+            "p" -> {
+                if (h !in 1..12 || min !in 0..59) return null
                 false
             }
             else -> {
@@ -352,7 +372,6 @@ object GoogleMapsNotificationParser {
                 return EtaClock(h, min, am)
             }
         }
-        if (h == 0) h = 12
         return EtaClock(h, min, isAm)
     }
 

@@ -189,21 +189,23 @@ class MediaControlManager private constructor(private val context: Context) {
         }
     }
 
-    @Synchronized
+    private val playlistLock = Any()
+
     private fun recordTrackInHistory(title: String) {
         val trimmed = title.trim()
         if (trimmed.isEmpty()) return
-        if (recentTrackTitles.firstOrNull() != trimmed) {
-            recentTrackTitles.remove(trimmed)
-            recentTrackTitles.addFirst(trimmed)
-            while (recentTrackTitles.size > 25) {
-                recentTrackTitles.removeLast()
+        synchronized(playlistLock) {
+            if (recentTrackTitles.firstOrNull() != trimmed) {
+                recentTrackTitles.remove(trimmed)
+                recentTrackTitles.addFirst(trimmed)
+                while (recentTrackTitles.size > 25) {
+                    recentTrackTitles.removeLast()
+                }
+                playlistChangeCounter = (playlistChangeCounter + 1) and 0xFF
             }
-            playlistChangeCounter = (playlistChangeCounter + 1) and 0xFF
         }
     }
 
-    @Synchronized
     fun buildClusterPlaylistPage(requestedPage: Int, newPlaylistAck: Int = 0): ClusterPlaylistPage {
         val controller = findPreferredController()
         val activeTitle = controller?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
@@ -216,10 +218,9 @@ class MediaControlManager private constructor(private val context: Context) {
             ?.mapNotNull { it.description?.title?.toString()?.trim()?.takeIf { t -> t.isNotEmpty() } }
             .orEmpty()
 
-        val allTitles = if (queueTitles.isNotEmpty()) {
-            queueTitles
-        } else {
-            recentTrackTitles.toList()
+        val (allTitles, changeCounter) = synchronized(playlistLock) {
+            val titles = if (queueTitles.isNotEmpty()) queueTitles else recentTrackTitles.toList()
+            titles to playlistChangeCounter
         }
 
         val total = allTitles.size.coerceAtMost(255)
@@ -231,7 +232,7 @@ class MediaControlManager private constructor(private val context: Context) {
                 currentTrackNumber = 0,
                 pagePlaylistAck = requestedPage.coerceAtLeast(1),
                 newPlaylistAck = newPlaylistAck and 0x03,
-                userChangePlaylistCounter = playlistChangeCounter
+                userChangePlaylistCounter = changeCounter
             )
         }
 
@@ -255,16 +256,17 @@ class MediaControlManager private constructor(private val context: Context) {
             currentTrackNumber = currentIdx.coerceIn(0, 255),
             pagePlaylistAck = page,
             newPlaylistAck = newPlaylistAck and 0x03,
-            userChangePlaylistCounter = playlistChangeCounter
+            userChangePlaylistCounter = changeCounter
         )
     }
 
-    @Synchronized
     fun selectPlaylistTrack(pagePlaylist: Int, slotIndex: Int): Boolean {
         if (!AppSettings.getInstance(context).isMediaControlEnabled) return false
-        val now = SystemClock.elapsedRealtime()
-        if ((now - lastSelectTrackTimeMs) < 400L) return false
-        lastSelectTrackTimeMs = now
+        synchronized(playlistLock) {
+            val now = SystemClock.elapsedRealtime()
+            if ((now - lastSelectTrackTimeMs) < 400L) return false
+            lastSelectTrackTimeMs = now
+        }
 
         val controller = findPreferredController() ?: return false
         val page = pagePlaylist.coerceAtLeast(1)
@@ -287,7 +289,7 @@ class MediaControlManager private constructor(private val context: Context) {
 
         // Fallback when app does not expose MediaSession.queue: step relative to active track
         val activeTitle = controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)?.trim().orEmpty()
-        val titles = recentTrackTitles.toList()
+        val titles = synchronized(playlistLock) { recentTrackTitles.toList() }
         if (absIndex !in titles.indices) return false
         val currentIdx = titles.indexOf(activeTitle).coerceAtLeast(0)
         val delta = absIndex - currentIdx

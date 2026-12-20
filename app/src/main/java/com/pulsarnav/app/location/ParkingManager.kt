@@ -63,9 +63,11 @@ class ParkingManager private constructor(private val context: Context) {
         context.getSharedPreferences("pulsarnav_parking", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val saveSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val saveLock = Any()
     private val legacyGeocodeExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
         Thread(r, "ParkingGeocodeThread").apply { isDaemon = true }
     }
+    private val legacyGeocodeInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
 
     companion object {
         private const val KEY_LAT = "park_lat"
@@ -140,19 +142,21 @@ class ParkingManager private constructor(private val context: Context) {
     }
 
     fun saveLocation(lat: Double, lng: Double, customAddress: String? = null, timestampMs: Long? = null) {
+        if (!com.pulsarnav.app.navigation.NavigationIntentLauncher.hasValidCoordinates(lat, lng)) return
         val timestamp = timestampMs?.takeIf { it > 0L } ?: System.currentTimeMillis()
         val seq = saveSeq.incrementAndGet()
         scope.launch {
             val resolvedAddress = customAddress ?: resolveAddress(lat, lng)
-            if (seq != saveSeq.get()) return@launch
-            prefs.edit()
-                .putString(KEY_LAT, lat.toString())
-                .putString(KEY_LNG, lng.toString())
-                .putString(KEY_ADDRESS, resolvedAddress)
-                .putLong(KEY_TIMESTAMP, timestamp)
-                .apply()
-
-            _lastParkedLocation.value = ParkedLocation(lat, lng, resolvedAddress, timestamp)
+            synchronized(saveLock) {
+                if (seq != saveSeq.get()) return@launch
+                prefs.edit()
+                    .putString(KEY_LAT, lat.toString())
+                    .putString(KEY_LNG, lng.toString())
+                    .putString(KEY_ADDRESS, resolvedAddress)
+                    .putLong(KEY_TIMESTAMP, timestamp)
+                    .apply()
+                _lastParkedLocation.value = ParkedLocation(lat, lng, resolvedAddress, timestamp)
+            }
         }
     }
 
@@ -189,15 +193,23 @@ class ParkingManager private constructor(private val context: Context) {
                     }
                 }
             } else {
-                withTimeoutOrNull(4_000L) {
+                if (!legacyGeocodeInFlight.compareAndSet(false, true)) {
+                    null
+                } else {
                     val future = legacyGeocodeExecutor.submit<List<Address>?> {
-                        @Suppress("DEPRECATION")
-                        geocoder.getFromLocation(lat, lng, 1)
+                        try {
+                            @Suppress("DEPRECATION")
+                            geocoder.getFromLocation(lat, lng, 1)
+                        } finally {
+                            legacyGeocodeInFlight.set(false)
+                        }
                     }
                     try {
                         future.get(4_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        null
                     } catch (_: Exception) {
-                        future.cancel(true)
                         null
                     }
                 }
@@ -211,6 +223,8 @@ class ParkingManager private constructor(private val context: Context) {
             } else {
                 fallback
             }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
         } catch (_: Exception) {
             fallback
         }

@@ -95,5 +95,25 @@ class AppSettingsRestoreTest {
             RestoreAction.PutBoolean(true),
             AppSettings.coerceRestoreValue(AppSettings.KEY_AUTO_WIFI_MIRROR_ENABLED, "true") { false }
         )
+        assertEquals(
+            RestoreAction.PutFloat(0f),
+            AppSettings.coerceRestoreValue(AppSettings.KEY_FUEL_LITERS, "NaN") { false }
+        )
+        assertEquals(
+            RestoreAction.PutFloat(0f),
+            AppSettings.coerceRestoreValue(AppSettings.KEY_PETROL_PRICE, Double.POSITIVE_INFINITY) { false }
+        )
+        assertEquals(
+            RestoreAction.PutFloat(0f),
+            AppSettings.coerceRestoreValue(AppSettings.KEY_FUEL_LITERS, -4.5f) { false }
+        )
+        assertEquals(
+            RestoreAction.PutInt(100),
+            AppSettings.coerceRestoreValue(AppSettings.KEY_FUEL_PERCENT, 145) { false }
+        )
+        assertEquals(
+            RestoreAction.PutInt(0),
+            AppSettings.coerceRestoreValue(AppSettings.KEY_PROJECTED_DTE, -20) { false }
+        )
     }
 }

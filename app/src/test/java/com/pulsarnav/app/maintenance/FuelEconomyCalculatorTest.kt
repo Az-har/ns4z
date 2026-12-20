@@ -219,4 +219,26 @@ class FuelEconomyCalculatorTest {
         assertEquals(100, afterFillFromReserve.newPercent)
         assertEquals(360, afterFillFromReserve.newDteKm)
     }
+
+    @Test
+    fun computeFuelDecayAfterDistance_handlesNaNAndInfinityWithoutCrashing() {
+        val nanCurrent = FuelEconomyCalculator.computeFuelDecayAfterDistance(
+            currentLiters = Float.NaN,
+            distanceKm = 25.0,
+            tankCapacityLiters = 12.0f,
+            avgKmpl = 30.0
+        )
+        assertEquals(0.0f, nanCurrent.newLiters, 0.001f)
+        assertEquals(0, nanCurrent.newPercent)
+        assertEquals(0, nanCurrent.newDteKm)
+
+        val infDist = FuelEconomyCalculator.computeFuelDecayAfterDistance(
+            currentLiters = 6.0f,
+            distanceKm = Double.POSITIVE_INFINITY,
+            tankCapacityLiters = 12.0f,
+            avgKmpl = Double.NaN
+        )
+        assertEquals(6.0f, infDist.newLiters, 0.001f)
+        assertEquals(50, infDist.newPercent)
+    }
 }

@@ -154,6 +154,10 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
+        mainHandler.removeCallbacks(revertToNavigationRunnable)
+        activeNavKey = null
+        activeNavPackage = null
+        _currentNavStep.value = null
         _diagnostics.value = _diagnostics.value.copy(isConnected = false, mapsActiveInShade = false)
         Log.w(TAG, "Notification Listener disconnected")
         DebugLogRepository.error("NotifListener", "Notification Listener service disconnected")
@@ -445,6 +449,7 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
             if (!matchesTrackedKey && !matchesFallbackPkg) {
                 return
             }
+            mainHandler.removeCallbacks(revertToNavigationRunnable)
             activeNavKey = null
             activeNavPackage = null
             _currentNavStep.value = null
