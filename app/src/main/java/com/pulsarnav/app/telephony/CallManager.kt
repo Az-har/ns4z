@@ -65,7 +65,7 @@ class CallManager private constructor(private val context: Context) {
     private var missedCount = 0
     private var incomingCallGeneration = 0L
 
-    private var isInitialized = false
+    @Volatile private var isInitialized = false
     private var isReceiverRegistered = false
     private var registeredTelephonyCallback: Any? = null
     @Suppress("DEPRECATION")
@@ -98,6 +98,7 @@ class CallManager private constructor(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun initialize() {
         if (isInitialized) return
 
@@ -106,14 +107,14 @@ class CallManager private constructor(private val context: Context) {
             return
         }
 
-        isInitialized = true
-
-        try {
-            val filter = android.content.IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED)
-            ContextCompat.registerReceiver(context, phoneStateBroadcastReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
-            isReceiverRegistered = true
-        } catch (e: Exception) {
-            Log.w(TAG, "Dynamic receiver registration for PHONE_STATE: ${e.message}")
+        if (!isReceiverRegistered) {
+            try {
+                val filter = android.content.IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED)
+                ContextCompat.registerReceiver(context, phoneStateBroadcastReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+                isReceiverRegistered = true
+            } catch (e: Exception) {
+                Log.w(TAG, "Dynamic receiver registration for PHONE_STATE: ${e.message}")
+            }
         }
 
         try {
@@ -137,13 +138,17 @@ class CallManager private constructor(private val context: Context) {
                 telephonyManager?.listen(listener, PhoneStateListener.LISTEN_CALL_STATE)
                 registeredPhoneStateListener = listener
             }
+            isInitialized = true
             Log.i(TAG, "Telephony listener registered successfully")
         } catch (e: SecurityException) {
+            isInitialized = false
             Log.w(TAG, "SecurityException registering TelephonyCallback: ${e.message}")
         }
     }
 
+    @Synchronized
     fun release() {
+        mainHandler.removeCallbacksAndMessages(null)
         if (isReceiverRegistered) {
             try {
                 context.unregisterReceiver(phoneStateBroadcastReceiver)
@@ -175,6 +180,7 @@ class CallManager private constructor(private val context: Context) {
                 incomingCallGeneration
             } else {
                 wasRinging = true
+                wasRejectedByUser = false
                 lastIncomingNumber = number
                 incomingCallGeneration + 1L
             }
@@ -316,11 +322,15 @@ class CallManager private constructor(private val context: Context) {
     fun rejectIncomingCall() {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                synchronized(stateLock) {
-                    wasRejectedByUser = true
+                val ended = telecomManager?.endCall() == true
+                if (ended) {
+                    synchronized(stateLock) {
+                        wasRejectedByUser = true
+                    }
+                    Log.i(TAG, "Call rejected/ended via TelecomManager")
+                } else {
+                    Log.w(TAG, "TelecomManager.endCall returned false")
                 }
-                telecomManager?.endCall()
-                Log.i(TAG, "Call rejected/ended via TelecomManager")
                 bleManager.acknowledgeCallAction(reject = true)
             }
         } catch (e: Exception) {
@@ -331,13 +341,16 @@ class CallManager private constructor(private val context: Context) {
     @Suppress("DEPRECATION")
     fun rejectIncomingCallWithSms() {
         val callerNumber = synchronized(stateLock) {
-            wasRejectedByUser = true
             lastIncomingNumber ?: _callInfo.value.callerNumber
         }
+        var ended = false
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                telecomManager?.endCall()
-                Log.i(TAG, "Call rejected with SMS intent via TelecomManager")
+                ended = telecomManager?.endCall() == true
+                if (ended) {
+                    synchronized(stateLock) { wasRejectedByUser = true }
+                    Log.i(TAG, "Call rejected with SMS intent via TelecomManager")
+                }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed ending call before reject SMS: ${e.message}")
@@ -346,9 +359,9 @@ class CallManager private constructor(private val context: Context) {
         if (callerNumber.isNullOrBlank()) {
             DebugLogRepository.error("SMS", "Reject+SMS skipped: caller number unavailable (grant Call Log/Contacts)")
         } else {
-            DebugLogRepository.telephony("Call", "Reject+SMS action (smsSent=$smsSent)")
+            DebugLogRepository.telephony("Call", "Reject+SMS action (ended=$ended, smsSent=$smsSent)")
         }
-        bleManager.acknowledgeCallAction(reject = true, rejectSms = smsSent)
+        bleManager.acknowledgeCallAction(reject = false, rejectSms = true)
     }
 
     fun notifyOutgoingDialFromCluster(displayName: String, rawNumber: String) {
@@ -387,7 +400,7 @@ class CallManager private constructor(private val context: Context) {
             return
         }
         lookupExecutor.execute {
-            val latestMissed = ClusterPhonebookManager.getInstance(context).getLatestMissedCall()
+            val latestMissed = ClusterPhonebookManager.getInstance(context).getLatestMissedCall(forceRefresh = true)
             if (latestMissed != null) {
                 val count = synchronized(stateLock) {
                     if (missedCount <= 0) missedCount = 1

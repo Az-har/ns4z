@@ -29,6 +29,7 @@ import com.pulsarnav.app.data.AppSettings
 import com.pulsarnav.app.media.MediaControlManager
 import com.pulsarnav.app.service.BikeBleForegroundService
 import com.pulsarnav.app.service.GoogleMapsNotificationListener
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -121,11 +122,9 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     private val connectivityManager =
         context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val appSettings = AppSettings.getInstance(context)
-    private val mainHandler = Handler(Looper.getMainLooper())
     private val workerThread = HandlerThread("TftWifiWorkerThread").apply { start() }
     private val workerHandler = Handler(workerThread.looper)
 
-    private var mirrorWakeLock: PowerManager.WakeLock? = null
     private var mirrorWifiLock: WifiManager.WifiLock? = null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -136,11 +135,23 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     private val _mirrorState = MutableStateFlow(TftMirrorState())
     val mirrorState: StateFlow<TftMirrorState> = _mirrorState.asStateFlow()
 
+    private data class PendingFrame(val jpeg: ByteArray, val length: Int, val quality: Int)
+
     private val isActiveSession = AtomicBoolean(false)
     private val clusterStreamingEnabled = AtomicBoolean(false)
+    private val sessionGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     private val tcpWriteLock = Any()
-    private val pendingJpegRef = AtomicReference<ByteArray?>(null)
+    private val pendingFrameRef = AtomicReference<PendingFrame?>(null)
     private val udpWakeLock = Object()
+    @Volatile
+    private var isDebugPreviewVisible = false
+    @Volatile
+    private var lastLiveDebugEmitMs = 0L
+    private var recoveryRetryCount = 0
+
+    fun setDebugPreviewVisible(visible: Boolean) {
+        isDebugPreviewVisible = visible
+    }
 
     @Volatile
     private var activeNetwork: Network? = null
@@ -303,25 +314,9 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     @Suppress("DEPRECATION")
     private fun acquireMirrorLocks() {
         try {
-            if (mirrorWakeLock == null) {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                mirrorWakeLock = pm?.newWakeLock(
-                    PowerManager.PARTIAL_WAKE_LOCK,
-                    "PulsarNav:TftMirrorWakeLock"
-                )?.apply { setReferenceCounted(false) }
-            }
-            if (mirrorWakeLock?.isHeld == false) {
-                mirrorWakeLock?.acquire(12 * 60 * 60 * 1000L) // 12-hour safe upper bound
-                Log.d(TAG, "Dedicated screen-off WakeLock acquired for TFT Wi-Fi Mirror")
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to acquire mirror WakeLock: ${e.message}")
-        }
-
-        try {
             if (mirrorWifiLock == null) {
                 val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                // WIFI_MODE_FULL_HIGH_PERF prevents Android OS from putting Wi-Fi chip into DTIM sleep when screen locks
+                // Keep WIFI_MODE_FULL_HIGH_PERF on Android 10-13 so the Wi-Fi radio stays active during screen-off rides.
                 mirrorWifiLock = wm?.createWifiLock(
                     WifiManager.WIFI_MODE_FULL_HIGH_PERF,
                     "PulsarNav:TftMirrorWifiLock"
@@ -329,7 +324,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
             }
             if (mirrorWifiLock?.isHeld == false) {
                 mirrorWifiLock?.acquire()
-                Log.d(TAG, "High-perf screen-off WifiLock acquired directly by TftWifiMirrorManager")
+                Log.d(TAG, "High-perf WifiLock acquired by TftWifiMirrorManager")
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to acquire mirror WifiLock: ${e.message}")
@@ -337,15 +332,6 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     }
 
     private fun releaseMirrorLocks() {
-        try {
-            mirrorWakeLock?.let {
-                if (it.isHeld) it.release()
-            }
-            mirrorWakeLock = null
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to release mirror WakeLock: ${e.message}")
-        }
-
         try {
             mirrorWifiLock?.let {
                 if (it.isHeld) it.release()
@@ -363,13 +349,16 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     }
 
     private fun stopMirroringLocked(preserveErrorState: Boolean = false) {
+        sessionGeneration.incrementAndGet()
         reconnectRunnable?.let { workerHandler.removeCallbacks(it) }
         reconnectRunnable = null
+        recoveryRetryCount = 0
         releaseMirrorLocks()
         isActiveSession.set(false)
         clusterStreamingEnabled.set(false)
         isLocalPreviewActive.set(false)
         _isLocalPreviewActiveFlow.value = false
+        displayController.setStreamingOutputActive(false)
         maybeApplyCastLandscapeRotation(false)
         displayController.stop()
         stopLiveMapIfUnused()
@@ -383,7 +372,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
         synchronized(udpWakeLock) {
             udpWakeLock.notifyAll()
         }
-        pendingJpegRef.set(null)
+        pendingFrameRef.set(null)
         activeNetwork = null
         activePassword = ""
         if (!preserveErrorState) {
@@ -504,8 +493,9 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
             }
 
             isActiveSession.set(true)
-            clusterStreamingEnabled.set(true)
-            acquireMirrorLocks()
+            clusterStreamingEnabled.set(false)
+            displayController.setStreamingOutputActive(false)
+            recoveryRetryCount = 0
 
             if (existing != null) {
                 val (net, host) = existing
@@ -543,35 +533,51 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
 
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    if (!isActiveSession.get()) return
-                    reconnectRunnable?.let { mainHandler.removeCallbacks(it) }
-                    reconnectRunnable = null
-                    val gateway = resolveGatewayHost(network)
-                    Log.i(TAG, "SoftAP network available: SSID=$ssid gateway=$gateway")
-                    onClusterWifiReady(network, gateway, ssid, activeSourceMode)
+                    val gateway: String
+                    val src: TftMirrorSource
+                    synchronized(sessionLock) {
+                        if (registeredNetworkCallback !== this || !isActiveSession.get()) return
+                        if (activeNetwork == network) return
+                        reconnectRunnable?.let { workerHandler.removeCallbacks(it) }
+                        reconnectRunnable = null
+                        recoveryRetryCount = 0
+                        gateway = resolveGatewayHost(network)
+                        src = activeSourceMode
+                        Log.i(TAG, "SoftAP network available: SSID=$ssid gateway=$gateway")
+                        onClusterWifiReady(network, gateway, ssid, src)
+                    }
                 }
 
                 override fun onUnavailable() {
-                    if (registeredNetworkCallback === this) {
-                        registeredNetworkCallback = null
-                    }
-                    if (!isActiveSession.get()) return
-                    Log.w(TAG, "SoftAP connection unavailable or timed out for SSID=$ssid")
+                    var shouldDropProjection = false
                     synchronized(sessionLock) {
+                        if (registeredNetworkCallback !== this) return
+                        registeredNetworkCallback = null
+                        if (!isActiveSession.get()) return
+                        Log.w(TAG, "SoftAP connection unavailable or timed out for SSID=$ssid")
                         stopMirroringLocked(preserveErrorState = true)
+                        _mirrorState.value = _mirrorState.value.copy(
+                            status = TftMirrorStatus.ERROR,
+                            ssid = ssid,
+                            errorMessage = "Could not join bike Wi-Fi \"$ssid\". Check Wi-Fi ON on TFT, VIN/password, or join manually in Android Settings."
+                        )
+                        shouldDropProjection = true
                     }
-                    _mirrorState.value = _mirrorState.value.copy(
-                        status = TftMirrorStatus.ERROR,
-                        ssid = ssid,
-                        errorMessage = "Could not join bike Wi-Fi \"$ssid\". Check Wi-Fi ON on TFT, VIN/password, or join manually in Android Settings."
-                    )
-                    BikeBleForegroundService.dropMediaProjection(context, keepWifiMirror = false)
+                    if (shouldDropProjection) {
+                        BikeBleForegroundService.dropMediaProjection(context, keepWifiMirror = false)
+                    }
                 }
 
                 override fun onLost(network: Network) {
-                    if (network == activeNetwork && isActiveSession.get()) {
+                    synchronized(sessionLock) {
+                        if (registeredNetworkCallback !== this) return
+                        if (network != activeNetwork || !isActiveSession.get()) return
                         Log.w(TAG, "SoftAP network lost — cancelling sockets/workers and scheduling recovery")
+                        sessionGeneration.incrementAndGet()
                         activeNetwork = null
+                        clusterStreamingEnabled.set(false)
+                        displayController.setStreamingOutputActive(false)
+                        releaseMirrorLocks()
                         tcpSessionJob?.cancel()
                         tcpSessionJob = null
                         udpLoopFuture?.cancel(true)
@@ -612,6 +618,17 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
 
     private fun scheduleSoftApRecovery() {
         reconnectRunnable?.let { workerHandler.removeCallbacks(it) }
+        if (recoveryRetryCount >= 5) {
+            Log.w(TAG, "SoftAP recovery retry cap reached ($recoveryRetryCount); waiting for manual restart or BLE reconnect")
+            stopMirroringLocked(preserveErrorState = true)
+            _mirrorState.value = _mirrorState.value.copy(
+                status = TftMirrorStatus.ERROR,
+                errorMessage = "Lost cluster Wi-Fi repeatedly. Tap Start TFT Mirror to reconnect."
+            )
+            return
+        }
+        val delayMs = (SOFTAP_RECONNECT_DELAY_MS * (1L shl recoveryRetryCount.coerceAtMost(3))).coerceAtMost(15_000L)
+        recoveryRetryCount++
         val r = Runnable {
             synchronized(sessionLock) {
                 if (!isActiveSession.get() || activeNetwork != null) return@synchronized
@@ -625,7 +642,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
             }
         }
         reconnectRunnable = r
-        workerHandler.postDelayed(r, SOFTAP_RECONNECT_DELAY_MS)
+        workerHandler.postDelayed(r, delayMs)
     }
 
     private fun onClusterWifiReady(
@@ -634,6 +651,9 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
         ssid: String,
         source: TftMirrorSource
     ) {
+        if (!isActiveSession.get()) return
+        val gen = sessionGeneration.incrementAndGet()
+        closeSockets()
         acquireMirrorLocks()
         activeNetwork = network
         framesSentCounter.set(0L)
@@ -648,26 +668,31 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
             errorMessage = null
         )
 
-        startTcpWorker(network, gatewayHost)
-        startUdpWorker(network, gatewayHost)
+        startTcpWorker(network, gatewayHost, gen)
+        startUdpWorker(network, gatewayHost, gen)
     }
 
-    private fun startTcpWorker(network: Network, host: String) {
+    private fun startTcpWorker(network: Network, host: String, gen: Long) {
         tcpSessionJob?.cancel()
         tcpSessionJob = scope.launch {
-            while (isActive && isActiveSession.get()) {
+            while (isActive && isActiveSession.get() && gen == sessionGeneration.get()) {
                 var sock: Socket? = null
                 try {
                     sock = Socket()
+                    tcpSocket = sock
                     network.bindSocket(sock)
                     sock.soTimeout = 3000
                     sock.tcpNoDelay = true
+                    sock.keepAlive = true
                     sock.connect(InetSocketAddress(host, TftWifiProtocol.TCP_PORT), 5000)
-                    tcpSocket = sock
-                    tcpOutputStream = sock.getOutputStream()
+                    if (gen != sessionGeneration.get() || !isActiveSession.get()) break
+                    synchronized(tcpWriteLock) {
+                        tcpOutputStream = sock.getOutputStream()
+                    }
 
                     Log.i(TAG, "Connected TCP control channel to $host:${TftWifiProtocol.TCP_PORT}")
                     clusterStreamingEnabled.set(true)
+                    displayController.setStreamingOutputActive(true)
                     displayController.refreshFrameNow()
                     synchronized(udpWakeLock) {
                         udpWakeLock.notifyAll()
@@ -682,7 +707,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                     var accumLen = 0
                     val readTmp = ByteArray(2048)
 
-                    while (isActive && isActiveSession.get() && !sock.isClosed) {
+                    while (isActive && isActiveSession.get() && gen == sessionGeneration.get() && !sock.isClosed) {
                         val readCount = try {
                             input.read(readTmp)
                         } catch (_: SocketTimeoutException) {
@@ -718,8 +743,10 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                             }
                         }
                     }
+                } catch (ce: CancellationException) {
+                    throw ce
                 } catch (e: Exception) {
-                    if (isActiveSession.get()) {
+                    if (isActiveSession.get() && gen == sessionGeneration.get()) {
                         Log.w(TAG, "TCP session retry ($host): ${e.message}")
                         _mirrorState.value = _mirrorState.value.copy(
                             status = TftMirrorStatus.WIFI_CONNECTED_WAITING_TCP,
@@ -727,26 +754,28 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                         )
                     }
                 } finally {
-                    synchronized(tcpWriteLock) {
+                    if (gen == sessionGeneration.get()) {
                         tcpOutputStream = null
+                        if (tcpSocket === sock) tcpSocket = null
                     }
                     try {
                         sock?.close()
                     } catch (_: Exception) {}
-                    tcpSocket = null
                 }
 
-                if (isActive && isActiveSession.get()) {
+                if (isActive && isActiveSession.get() && gen == sessionGeneration.get()) {
                     delay(1200L)
                 }
             }
         }
     }
 
-    private fun startUdpWorker(network: Network, host: String) {
+    private fun startUdpWorker(network: Network, host: String, gen: Long) {
         udpLoopFuture?.cancel(true)
         udpLoopFuture = udpDispatcherExecutor.submit {
-            while (isActiveSession.get() && !Thread.currentThread().isInterrupted) {
+            val frameCopyBuf = ByteArray(TftWifiProtocol.UDP_MAX_JPEG_BYTES)
+            val udpChunkOutBuf = ByteArray(1024)
+            while (isActiveSession.get() && gen == sessionGeneration.get() && !Thread.currentThread().isInterrupted) {
                 var dSock: DatagramSocket? = null
                 try {
                     val sock = try {
@@ -758,49 +787,65 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                         DatagramSocket()
                     }
                     dSock = sock
-                    network.bindSocket(sock)
+                    try {
+                        network.bindSocket(sock)
+                    } catch (bindErr: Exception) {
+                        try { sock.close() } catch (_: Exception) {}
+                        throw bindErr
+                    }
                     try { sock.sendBufferSize = 65536 } catch (_: Exception) {}
                     udpSocket = sock
 
                     val targetAddr = InetAddress.getByName(host)
                     val cipher = TftUdpFrameEncoder.createEncryptCipher()
-                    val reusablePacket = DatagramPacket(ByteArray(0), 0, targetAddr, TftWifiProtocol.UDP_PORT)
+                    val reusablePacket = DatagramPacket(udpChunkOutBuf, 0, targetAddr, TftWifiProtocol.UDP_PORT)
 
-                    while (isActiveSession.get() && !Thread.currentThread().isInterrupted) {
-                        val jpeg = pendingJpegRef.getAndSet(null)
-                        if (jpeg == null || !clusterStreamingEnabled.get()) {
+                    while (isActiveSession.get() && gen == sessionGeneration.get() && !Thread.currentThread().isInterrupted) {
+                        val pending = pendingFrameRef.getAndSet(null)
+                        if (pending == null || !clusterStreamingEnabled.get()) {
                             synchronized(udpWakeLock) {
-                                if (pendingJpegRef.get() == null && isActiveSession.get()) {
-                                    udpWakeLock.wait(200L)
+                                if (pendingFrameRef.get() == null && isActiveSession.get() && gen == sessionGeneration.get() && !Thread.currentThread().isInterrupted) {
+                                    udpWakeLock.wait()
                                 }
                             }
                             continue
                         }
+                        val frameLen = pending.length.coerceIn(0, minOf(pending.jpeg.size, frameCopyBuf.size))
+                        if (frameLen == 0) continue
+                        System.arraycopy(pending.jpeg, 0, frameCopyBuf, 0, frameLen)
 
-                        val chunks = TftUdpFrameEncoder.encodeJpegFrameChunks(jpeg, cipher, latestEncodedBytes)
-                        if (chunks.isEmpty()) continue
-
-                        for (i in chunks.indices) {
-                            if (!isActiveSession.get()) break
-                            val packetBytes = chunks[i]
-                            reusablePacket.setData(packetBytes, 0, packetBytes.size)
-                            val txStart = System.nanoTime()
-                            sock.send(reusablePacket)
-                            if (i < chunks.lastIndex) {
-                                val elapsed = System.nanoTime() - txStart
-                                val remainingNanos = TftWifiProtocol.UDP_PACKET_PACE_NANOS - elapsed
-                                if (remainingNanos > 50_000L) {
-                                    java.util.concurrent.locks.LockSupport.parkNanos(remainingNanos)
+                        var isFirst = true
+                        var sentOk = true
+                        val streamed = TftUdpFrameEncoder.encodeAndStreamJpegChunks(
+                            jpeg = frameCopyBuf,
+                            length = frameLen,
+                            cipher = cipher,
+                            outBuf = udpChunkOutBuf
+                        ) { packetBytes, encLen ->
+                            if (!isActiveSession.get() || gen != sessionGeneration.get() || Thread.currentThread().isInterrupted) {
+                                sentOk = false
+                                return@encodeAndStreamJpegChunks false
+                            }
+                            if (!isFirst) {
+                                java.util.concurrent.locks.LockSupport.parkNanos(TftWifiProtocol.UDP_PACKET_PACE_NANOS)
+                                if (Thread.currentThread().isInterrupted) {
+                                    sentOk = false
+                                    return@encodeAndStreamJpegChunks false
                                 }
                             }
+                            isFirst = false
+                            reusablePacket.setData(packetBytes, 0, encLen)
+                            sock.send(reusablePacket)
+                            true
                         }
-
-                        recordSentFrameStats()
+                        if (streamed && sentOk) {
+                            recordSentFrameStats()
+                        }
                     }
                 } catch (_: InterruptedException) {
                     break
                 } catch (e: Exception) {
-                    if (isActiveSession.get()) {
+                    if (isActiveSession.get() && gen == sessionGeneration.get()) {
                         Log.w(TAG, "UDP stream error ($host): ${e.message}; retrying in 1s")
                         com.pulsarnav.app.debug.DebugLogRepository.error("UDP_5556", "UDP stream error: ${e.message}")
                         try {
@@ -813,7 +858,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                     try {
                         dSock?.close()
                     } catch (_: Exception) {}
-                    udpSocket = null
+                    if (udpSocket === dSock) udpSocket = null
                 }
             }
         }
@@ -838,21 +883,25 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
         latestEncodedQuality = quality
         latestEncodedBytes = bytes
 
-        if (localPreview || _latestDebugFrame.subscriptionCount.value > 0) {
-            _latestDebugFrame.value = TftDebugFrame(
-                jpegBytes = if (jpeg.size == bytes) jpeg else jpeg.copyOf(bytes),
-                width = TftWifiProtocol.TFT_WIDTH,
-                height = TftWifiProtocol.TFT_HEIGHT,
-                quality = quality,
-                byteSize = bytes,
-                frameIndex = debugFrameSeq.incrementAndGet(),
-                timestampMs = System.currentTimeMillis(),
-                isLiveWifi = liveSession
-            )
+        if (localPreview || isDebugPreviewVisible) {
+            val nowMs = SystemClock.elapsedRealtime()
+            if (localPreview || nowMs - lastLiveDebugEmitMs >= 120L) {
+                lastLiveDebugEmitMs = nowMs
+                _latestDebugFrame.value = TftDebugFrame(
+                    jpegBytes = if (jpeg.size == bytes) jpeg else jpeg.copyOf(bytes),
+                    width = TftWifiProtocol.TFT_WIDTH,
+                    height = TftWifiProtocol.TFT_HEIGHT,
+                    quality = quality,
+                    byteSize = bytes,
+                    frameIndex = debugFrameSeq.incrementAndGet(),
+                    timestampMs = System.currentTimeMillis(),
+                    isLiveWifi = liveSession
+                )
+            }
         }
 
         if (liveSession) {
-            pendingJpegRef.set(jpeg)
+            pendingFrameRef.set(PendingFrame(jpeg, bytes, quality))
             synchronized(udpWakeLock) {
                 udpWakeLock.notifyAll()
             }
@@ -944,6 +993,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
             }
             is ClusterTcpRequest.MirroringStateChanged -> {
                 clusterStreamingEnabled.set(req.active)
+                displayController.setStreamingOutputActive(req.active || isLocalPreviewActive.get())
                 _mirrorState.value = _mirrorState.value.copy(
                     status = if (req.active) TftMirrorStatus.STREAMING else TftMirrorStatus.TCP_CONNECTED_IDLE
                 )
@@ -967,16 +1017,31 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                 }
             }
             is ClusterTcpRequest.DocSizeRequest -> {
-                val doc = resolveDocumentBytes(req.docNum)
-                sendTcpFrame(TftTcpCodec.buildDocSizeResponse(req.docNum, doc))
+                val gen = sessionGeneration.get()
+                scope.launch {
+                    val doc = resolveDocumentBytes(req.docNum)
+                    if (gen == sessionGeneration.get() && isActiveSession.get()) {
+                        sendTcpFrame(TftTcpCodec.buildDocSizeResponse(req.docNum, doc))
+                    }
+                }
             }
             is ClusterTcpRequest.DocMd5Request -> {
-                val doc = resolveDocumentBytes(req.docNum)
-                sendTcpFrame(TftTcpCodec.buildDocMd5Response(req.docNum, doc))
+                val gen = sessionGeneration.get()
+                scope.launch {
+                    val doc = resolveDocumentBytes(req.docNum)
+                    if (gen == sessionGeneration.get() && isActiveSession.get()) {
+                        sendTcpFrame(TftTcpCodec.buildDocMd5Response(req.docNum, doc))
+                    }
+                }
             }
             is ClusterTcpRequest.DocDataRequest -> {
-                val doc = resolveDocumentBytes(req.docNum)
-                sendTcpFrame(TftTcpCodec.buildDocDataResponse(req.docNum, doc))
+                val gen = sessionGeneration.get()
+                scope.launch {
+                    val doc = resolveDocumentBytes(req.docNum)
+                    if (gen == sessionGeneration.get() && isActiveSession.get()) {
+                        sendTcpFrame(TftTcpCodec.buildDocDataResponse(req.docNum, doc))
+                    }
+                }
             }
             is ClusterTcpRequest.StopNavigation -> {
                 Log.i(TAG, "Cluster requested navigation stop / pause")
@@ -985,7 +1050,12 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
                 _mirrorState.value = _mirrorState.value.copy(lastTouchInfo = "Cluster Stop Nav")
             }
             is ClusterTcpRequest.NavV2Command -> {
-                navV2Controller.handleCommand(req.cmd, req.payload) { replyFrame ->
+                val gen = sessionGeneration.get()
+                navV2Controller.handleCommand(
+                    cmd = req.cmd,
+                    payload = req.payload,
+                    isSessionValid = { gen == sessionGeneration.get() && isActiveSession.get() }
+                ) { replyFrame ->
                     sendTcpFrame(replyFrame)
                 }
             }
@@ -1039,7 +1109,10 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
             val scaled = Bitmap.createScaledBitmap(rawBitmap, DOC_PREVIEW_WIDTH, DOC_PREVIEW_HEIGHT, true)
             if (scaled !== rawBitmap) rawBitmap.recycle()
 
-            val encoded = compressUnderLimit(scaled, MAX_DOC_PREVIEW_BYTES)
+            val encoded = compressUnderLimit(scaled, MAX_DOC_PREVIEW_BYTES) ?: run {
+                scaled.recycle()
+                return ByteArray(0)
+            }
             scaled.recycle()
             docPreviewCache[docNum] = CachedDocPreview(cacheKey, encoded)
             encoded
@@ -1080,7 +1153,7 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
         }
     }
 
-    private fun compressUnderLimit(bitmap: Bitmap, maxBytes: Int): ByteArray {
+    private fun compressUnderLimit(bitmap: Bitmap, maxBytes: Int): ByteArray? {
         val out = ByteArrayOutputStream()
         for (q in intArrayOf(70, 55, 40, 28, 18)) {
             out.reset()
@@ -1088,10 +1161,11 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
             if (out.size() <= maxBytes) break
         }
         val bytes = out.toByteArray()
-        return if (bytes.size <= maxBytes) bytes else bytes.copyOf(maxBytes)
+        return if (bytes.size <= maxBytes) bytes else null
     }
 
     private fun sendTcpFrame(bytes: ByteArray) {
+        var socketToClose: Socket? = null
         synchronized(tcpWriteLock) {
             try {
                 val out = tcpOutputStream ?: return
@@ -1106,8 +1180,12 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
             } catch (e: Exception) {
                 Log.w(TAG, "Failed TCP write (${bytes.size}B): ${e.message}")
                 com.pulsarnav.app.debug.DebugLogRepository.error("TCP_5558", "TCP write failed (${bytes.size}B): ${e.message}")
+                tcpOutputStream = null
+                socketToClose = tcpSocket
             }
+            Unit
         }
+        try { socketToClose?.close() } catch (_: Exception) {}
     }
 
     /**
@@ -1336,16 +1414,17 @@ class TftWifiMirrorManager private constructor(private val context: Context) {
     }
 
     private fun closeSockets() {
-        synchronized(tcpWriteLock) {
-            tcpOutputStream = null
-        }
-        try {
-            tcpSocket?.close()
-        } catch (_: Exception) {}
+        // Null stream & close sockets BEFORE/WITHOUT holding tcpWriteLock so blocked out.write() unblocks immediately.
+        tcpOutputStream = null
+        val tSock = tcpSocket
         tcpSocket = null
         try {
-            udpSocket?.close()
+            tSock?.close()
         } catch (_: Exception) {}
+        val uSock = udpSocket
         udpSocket = null
+        try {
+            uSock?.close()
+        } catch (_: Exception) {}
     }
 }

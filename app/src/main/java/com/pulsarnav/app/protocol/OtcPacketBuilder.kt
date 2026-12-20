@@ -218,6 +218,7 @@ object OtcPacketBuilder {
     fun buildTbtStopFrame(takeMeHomeAck: Int = 0): ByteArray {
         val b = ByteArray(TBT_PACKET_SIZE)
         b[13] = (takeMeHomeAck and 0xFF).toByte()
+        b[47] = computeChecksumByte(b, 47)
         return b
     }
 

@@ -62,6 +62,10 @@ class ParkingManager private constructor(private val context: Context) {
     private val prefs: SharedPreferences =
         context.getSharedPreferences("pulsarnav_parking", Context.MODE_PRIVATE)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val saveSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val legacyGeocodeExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ParkingGeocodeThread").apply { isDaemon = true }
+    }
 
     companion object {
         private const val KEY_LAT = "park_lat"
@@ -135,10 +139,12 @@ class ParkingManager private constructor(private val context: Context) {
         }
     }
 
-    fun saveLocation(lat: Double, lng: Double, customAddress: String? = null) {
-        val timestamp = System.currentTimeMillis()
+    fun saveLocation(lat: Double, lng: Double, customAddress: String? = null, timestampMs: Long? = null) {
+        val timestamp = timestampMs?.takeIf { it > 0L } ?: System.currentTimeMillis()
+        val seq = saveSeq.incrementAndGet()
         scope.launch {
             val resolvedAddress = customAddress ?: resolveAddress(lat, lng)
+            if (seq != saveSeq.get()) return@launch
             prefs.edit()
                 .putString(KEY_LAT, lat.toString())
                 .putString(KEY_LNG, lng.toString())
@@ -183,8 +189,18 @@ class ParkingManager private constructor(private val context: Context) {
                     }
                 }
             } else {
-                @Suppress("DEPRECATION")
-                geocoder.getFromLocation(lat, lng, 1)
+                withTimeoutOrNull(4_000L) {
+                    val future = legacyGeocodeExecutor.submit<List<Address>?> {
+                        @Suppress("DEPRECATION")
+                        geocoder.getFromLocation(lat, lng, 1)
+                    }
+                    try {
+                        future.get(4_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    } catch (_: Exception) {
+                        future.cancel(true)
+                        null
+                    }
+                }
             }
             if (!list.isNullOrEmpty()) {
                 val addr = list[0]

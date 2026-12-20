@@ -46,6 +46,11 @@ class TftNavV2Controller(private val context: Context) {
     }
     private val scope = CoroutineScope(SupervisorJob() + sequentialExecutor.asCoroutineDispatcher())
 
+    private val legacyGeocodeExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "NavV2GeocodeThread").apply { isDaemon = true }
+    }
+    private val failedGeocodeCooldownMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     @Volatile
     private var lastPoiList: List<NavV2IndexedPlace> = emptyList()
 
@@ -58,6 +63,7 @@ class TftNavV2Controller(private val context: Context) {
     fun handleCommand(
         cmd: Int,
         payload: ByteArray,
+        isSessionValid: () -> Boolean = { true },
         sendFrame: (ByteArray) -> Unit
     ) {
         val payloadCopy = payload.clone()
@@ -69,8 +75,9 @@ class TftNavV2Controller(private val context: Context) {
         )
         scope.launch {
             try {
+                if (!isSessionValid()) return@launch
                 val response = processCommandSynchronously(cmd, payloadCopy)
-                if (response != null) {
+                if (response != null && isSessionValid()) {
                     DebugLogRepository.navV2(
                         "NAV_V2_TX",
                         "$cmdName -> ${response.size}B frame",
@@ -94,7 +101,7 @@ class TftNavV2Controller(private val context: Context) {
             TftWifiProtocol.CMD_NAV_V2_GET_POI_LIST -> {
                 val categoryIdx = payload.getOrNull(0)?.toInt()?.and(0xFF) ?: 0
                 val fix = getBestLastKnownLocation()
-                val rawPois = if (fix != null) {
+                val rawPois = if (fix != null && NavigationIntentLauncher.hasValidCoordinates(fix.latitude, fix.longitude)) {
                     fetchOverpassPois(categoryIdx, fix.latitude, fix.longitude, units, routeMode)
                 } else {
                     emptyList()
@@ -312,7 +319,11 @@ class TftNavV2Controller(private val context: Context) {
     @Suppress("DEPRECATION")
     private fun tryGeocodeAddress(addressText: String): Pair<Double, Double>? {
         if (!Geocoder.isPresent()) return null
-        return try {
+        val key = addressText.trim().lowercase(Locale.ROOT)
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        val retryAfter = failedGeocodeCooldownMs[key]
+        if (retryAfter != null && nowElapsed < retryAfter) return null
+        val result = try {
             val geocoder = Geocoder(context, Locale.getDefault())
             val list: List<Address>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 val latch = CountDownLatch(1)
@@ -324,15 +335,30 @@ class TftNavV2Controller(private val context: Context) {
                 latch.await(1500L, TimeUnit.MILLISECONDS)
                 resolved
             } else {
-                geocoder.getFromLocationName(addressText, 1)
+                val future = legacyGeocodeExecutor.submit<List<Address>?> {
+                    geocoder.getFromLocationName(addressText, 1)
+                }
+                try {
+                    future.get(1500L, TimeUnit.MILLISECONDS)
+                } catch (e: Exception) {
+                    future.cancel(true)
+                    null
+                }
             }
-            val first = list?.firstOrNull() ?: return null
-            if (NavigationIntentLauncher.hasValidCoordinates(first.latitude, first.longitude)) {
+            val first = list?.firstOrNull()
+            if (first != null && NavigationIntentLauncher.hasValidCoordinates(first.latitude, first.longitude)) {
                 first.latitude to first.longitude
             } else null
         } catch (_: Exception) {
             null
         }
+        if (result == null) {
+            if (failedGeocodeCooldownMs.size >= 64) failedGeocodeCooldownMs.clear()
+            failedGeocodeCooldownMs[key] = nowElapsed + 60_000L
+        } else {
+            failedGeocodeCooldownMs.remove(key)
+        }
+        return result
     }
 
     @SuppressLint("MissingPermission")

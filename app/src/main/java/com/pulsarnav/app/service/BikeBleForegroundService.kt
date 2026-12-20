@@ -150,7 +150,15 @@ class BikeBleForegroundService : Service {
         fun dropMediaProjection(context: Context, keepWifiMirror: Boolean = true) {
             val inst = activeInstance
             if (inst != null && isRunning) {
-                inst.dropMediaProjectionInternal(keepWifiMirror)
+                if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                    inst.dropMediaProjectionInternal(keepWifiMirror)
+                } else {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        if (activeInstance === inst && isRunning) {
+                            inst.dropMediaProjectionInternal(keepWifiMirror)
+                        }
+                    }
+                }
                 return
             }
             if (!isRunning) {
@@ -201,8 +209,9 @@ class BikeBleForegroundService : Service {
     }
 
     private var wakeLock: android.os.PowerManager.WakeLock? = null
-    private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
     private var isScreenLockReceiverRegistered = false
+    private var isBtStateReceiverRegistered = false
+    private var isNotificationChannelCreated = false
 
     private val screenLockReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -212,9 +221,23 @@ class BikeBleForegroundService : Service {
         }
     }
 
+    private val btStateReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED) return
+            val state = intent.getIntExtra(android.bluetooth.BluetoothAdapter.EXTRA_STATE, android.bluetooth.BluetoothAdapter.ERROR)
+            val bleMgr = BajajBleManager.getInstance(this@BikeBleForegroundService)
+            when (state) {
+                android.bluetooth.BluetoothAdapter.STATE_OFF,
+                android.bluetooth.BluetoothAdapter.STATE_TURNING_OFF -> bleMgr.onBluetoothDisabled()
+                android.bluetooth.BluetoothAdapter.STATE_ON -> bleMgr.onBluetoothEnabled()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
+        createNotificationChannel()
         initCallManagerIfPermitted()
         try {
             val filter = android.content.IntentFilter(Intent.ACTION_SCREEN_OFF)
@@ -223,12 +246,18 @@ class BikeBleForegroundService : Service {
         } catch (e: Exception) {
             Log.w(TAG, "Failed registering screen lock receiver: ${e.message}")
         }
+        try {
+            val btFilter = android.content.IntentFilter(android.bluetooth.BluetoothAdapter.ACTION_STATE_CHANGED)
+            ContextCompat.registerReceiver(this, btStateReceiver, btFilter, ContextCompat.RECEIVER_NOT_EXPORTED)
+            isBtStateReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed registering BT state receiver: ${e.message}")
+        }
         // Foreground promotion intentionally happens inside onStartCommand() once the Intent action
         // (BLE vs TFT Wi-Fi Mirror vs MediaProjection) is known, preventing premature BLUETOOTH_CONNECT
         // rejections or ForegroundServiceDidNotStartInTimeException during Wi-Fi-only launches.
     }
 
-    @Suppress("DEPRECATION")
     private fun updateWakeLock() {
         val shouldHold = isWifiMirrorActive || isMediaProjectionActive || isNavLocationActive
         try {
@@ -238,10 +267,8 @@ class BikeBleForegroundService : Service {
                     setReferenceCounted(false)
                 }
                 wakeLock = lock
-                if (lock != null && !lock.isHeld) {
-                    lock.acquire(12 * 60 * 60 * 1000L) // 12-hour safe upper bound while actively mirroring/navigating
-                    Log.d(TAG, "Partial WakeLock acquired for active mirror/navigation session")
-                }
+                // Re-acquire with bounded 4-hour lease on active transitions to prevent stuck overnight drains.
+                lock?.acquire(4 * 60 * 60 * 1000L)
             } else {
                 wakeLock?.let {
                     if (it.isHeld) {
@@ -253,35 +280,6 @@ class BikeBleForegroundService : Service {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to update WakeLock ($shouldHold): ${e.message}")
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun updateWifiLock(enable: Boolean) {
-        try {
-            if (enable) {
-                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
-                // Note: WIFI_MODE_FULL_LOW_LATENCY is explicitly deactivated by Android OS when the screen turns off.
-                // WIFI_MODE_FULL_HIGH_PERF keeps the Wi-Fi radio active and awake continuously, even when the screen is locked/off.
-                val lock = wifiLock ?: wm?.createWifiLock(
-                    android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF,
-                    "PulsarNav:TftSoftApWifiLock"
-                )?.apply {
-                    setReferenceCounted(false)
-                }
-                wifiLock = lock
-                if (lock != null && !lock.isHeld) {
-                    lock.acquire()
-                    Log.d(TAG, "High-performance screen-off WifiLock acquired for TFT SoftAP streaming")
-                }
-            } else {
-                wifiLock?.let {
-                    if (it.isHeld) it.release()
-                }
-                wifiLock = null
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to toggle WifiLock ($enable): ${e.message}")
         }
     }
 
@@ -307,7 +305,6 @@ class BikeBleForegroundService : Service {
                 isWifiMirrorActive = true
                 isMediaProjectionActive = false
                 updateWakeLock()
-                updateWifiLock(true)
                 promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)
                 TftWifiMirrorManager.getInstance(this).startPreferredHeadlessMirroring()
             }
@@ -318,7 +315,6 @@ class BikeBleForegroundService : Service {
                     isWifiMirrorActive = true
                     isMediaProjectionActive = true
                     updateWakeLock()
-                    updateWifiLock(true)
                     // Android 14+ requires startForeground with MEDIA_PROJECTION BEFORE getMediaProjection().
                     promoteToForeground(includeMediaProjection = true, allowWifiWithoutBt = true)
                     val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as? MediaProjectionManager
@@ -335,7 +331,6 @@ class BikeBleForegroundService : Service {
                             isMediaProjectionActive = false
                             isWifiMirrorActive = false
                             updateWakeLock()
-                            updateWifiLock(false)
                             if (isBleIdleForService()) {
                                 isRunning = false
                                 stopSelf()
@@ -354,7 +349,6 @@ class BikeBleForegroundService : Service {
                     isWifiMirrorActive = true
                     isMediaProjectionActive = false
                     updateWakeLock()
-                    updateWifiLock(true)
                     promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)
                     TftWifiMirrorManager.getInstance(this).startPreferredHeadlessMirroring()
                 }
@@ -368,7 +362,6 @@ class BikeBleForegroundService : Service {
                 isWifiMirrorActive = false
                 isMediaProjectionActive = false
                 updateWakeLock()
-                updateWifiLock(false)
                 TftWifiMirrorManager.getInstance(this).stopMirroring()
                 if (!isNavLocationActive && isBleIdleForService()) {
                     promoteMinimalBeforeAbort()
@@ -394,6 +387,9 @@ class BikeBleForegroundService : Service {
                 promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = true)
             }
             ACTION_RECENTER_TFT_MAP -> {
+                if (!isRunning) {
+                    promoteToForeground(includeMediaProjection = false, allowWifiWithoutBt = isWifiMirrorActive, allowLocationOnly = isNavLocationActive)
+                }
                 TftWifiMirrorManager.getInstance(this).triggerRecenter()
             }
             ACTION_START_NAV_LOCATION -> {
@@ -505,7 +501,6 @@ class BikeBleForegroundService : Service {
         isMediaProjectionActive = false
         isWifiMirrorActive = keepWifi
         updateWakeLock()
-        updateWifiLock(keepWifi)
         if (!keepWifi && !isNavLocationActive && isBleIdleForService()) {
             promoteMinimalBeforeAbort()
             isRunning = false
@@ -566,7 +561,7 @@ class BikeBleForegroundService : Service {
                         if (hasBtConnect || allowWifiWithoutBt) {
                             desiredTypes = desiredTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
                         }
-                        if (hasLocation) {
+                        if ((allowLocationOnly || isNavLocationActive) && hasLocation) {
                             desiredTypes = desiredTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
                         }
                         if (desiredTypes != 0) {
@@ -584,7 +579,7 @@ class BikeBleForegroundService : Service {
                 if (hasBtConnect || allowWifiWithoutBt) {
                     desiredTypes = desiredTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
                 }
-                if (hasLocation) {
+                if ((allowLocationOnly || isNavLocationActive) && hasLocation) {
                     desiredTypes = desiredTypes or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
                 }
                 if (includeMediaProjection) {
@@ -655,14 +650,17 @@ class BikeBleForegroundService : Service {
             } catch (_: Exception) {}
             isScreenLockReceiverRegistered = false
         }
+        if (isBtStateReceiverRegistered) {
+            try {
+                unregisterReceiver(btStateReceiver)
+            } catch (_: Exception) {}
+            isBtStateReceiverRegistered = false
+        }
         try {
             TftWifiMirrorManager.getInstance(this).stopMirroring()
         } catch (_: Exception) {}
         try {
             com.pulsarnav.app.wifi.CellularNetworkHttp.releaseCellularPin()
-        } catch (_: Exception) {}
-        try {
-            updateWifiLock(false)
         } catch (_: Exception) {}
         try {
             wakeLock?.let {
@@ -680,6 +678,7 @@ class BikeBleForegroundService : Service {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun createNotificationChannel() {
+        if (isNotificationChannelCreated) return
         val channel = NotificationChannel(
             CHANNEL_ID,
             "NS4Z Navigation Service",
@@ -689,6 +688,7 @@ class BikeBleForegroundService : Service {
         }
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(channel)
+        isNotificationChannelCreated = true
     }
 
     private fun buildNotification(title: String, content: String): Notification {

@@ -376,6 +376,14 @@ class OtcPacketBuilderTest {
     }
 
     @Test
+    fun buildTbtStopFrame_writesTakeMeHomeAckAndValidChecksum() {
+        val stop = OtcPacketBuilder.buildTbtStopFrame(takeMeHomeAck = 2)
+        assertEquals(OtcPacketBuilder.TBT_PACKET_SIZE, stop.size)
+        assertEquals(2.toByte(), stop[13])
+        assertChecksumValid(stop, 47)
+    }
+
+    @Test
     fun vehicleCatalog_isFocusedOnNs400zTft() {
         assertEquals(1, VehicleCatalog.MODELS.size)
         val model = VehicleCatalog.getModelById("ns400z")

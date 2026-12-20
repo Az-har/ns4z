@@ -68,8 +68,8 @@ class MediaControlManager private constructor(private val context: Context) {
     private val recentTrackTitles = ArrayDeque<String>()
     private var playlistChangeCounter = 0
     private var lastSelectTrackTimeMs = 0L
-    @Volatile private var cachedMediaSnapshot = MediaMetadataSnapshot()
-    @Volatile private var cachedMediaSnapshotElapsedMs = 0L
+    private data class CachedMediaEntry(val snapshot: MediaMetadataSnapshot, val elapsedMs: Long)
+    @Volatile private var cachedMediaEntry: CachedMediaEntry? = null
 
     fun dispatchPlay(): Boolean =
         dispatchExplicitMediaAction(KeyEvent.KEYCODE_MEDIA_PLAY, "▶ Play")
@@ -91,7 +91,7 @@ class MediaControlManager private constructor(private val context: Context) {
             return false
         }
         sendMediaKey(keyCode)
-        cachedMediaSnapshotElapsedMs = 0L
+        cachedMediaEntry = null
         _lastMediaEvent.value = banner
         clearBannerAfterDelay()
         return true
@@ -139,13 +139,13 @@ class MediaControlManager private constructor(private val context: Context) {
 
     fun getActiveMediaSnapshot(): MediaMetadataSnapshot {
         val nowMs = SystemClock.elapsedRealtime()
-        if (cachedMediaSnapshotElapsedMs > 0L && nowMs - cachedMediaSnapshotElapsedMs < 600L) {
-            return cachedMediaSnapshot
+        val cached = cachedMediaEntry
+        if (cached != null && nowMs - cached.elapsedMs < 600L) {
+            return cached.snapshot
         }
         val controller = findPreferredController() ?: run {
             val empty = MediaMetadataSnapshot()
-            cachedMediaSnapshot = empty
-            cachedMediaSnapshotElapsedMs = nowMs
+            cachedMediaEntry = CachedMediaEntry(empty, nowMs)
             return empty
         }
         val metadata = controller.metadata
@@ -185,8 +185,7 @@ class MediaControlManager private constructor(private val context: Context) {
             durationSeconds = durationSec,
             playStatus = playStatus
         ).also { snap ->
-            cachedMediaSnapshot = snap
-            cachedMediaSnapshotElapsedMs = nowMs
+            cachedMediaEntry = CachedMediaEntry(snap, nowMs)
         }
     }
 
@@ -212,7 +211,8 @@ class MediaControlManager private constructor(private val context: Context) {
             recordTrackInHistory(activeTitle)
         }
 
-        val queueTitles = controller?.queue
+        val queue = controller?.queue
+        val queueTitles = queue
             ?.mapNotNull { it.description?.title?.toString()?.trim()?.takeIf { t -> t.isNotEmpty() } }
             .orEmpty()
 
@@ -242,8 +242,8 @@ class MediaControlManager private constructor(private val context: Context) {
         val slice = allTitles.subList(startIdx, endIdx)
 
         val activeId = controller?.playbackState?.activeQueueItemId ?: -1L
-        val currentIdx = if (queueTitles.isNotEmpty() && activeId != -1L) {
-            controller?.queue?.indexOfFirst { it.queueId == activeId }?.takeIf { it >= 0 } ?: 0
+        val currentIdx = if (!queue.isNullOrEmpty() && activeId != -1L) {
+            queue.indexOfFirst { it.queueId == activeId }.takeIf { it >= 0 } ?: 0
         } else {
             allTitles.indexOf(activeTitle).coerceAtLeast(0)
         }
@@ -275,6 +275,7 @@ class MediaControlManager private constructor(private val context: Context) {
         if (!queue.isNullOrEmpty() && absIndex in queue.indices) {
             return try {
                 controller.transportControls.skipToQueueItem(queue[absIndex].queueId)
+                cachedMediaEntry = null
                 _lastMediaEvent.value = "🎵 Playlist Track #${absIndex + 1}"
                 clearBannerAfterDelay()
                 true
@@ -297,8 +298,9 @@ class MediaControlManager private constructor(private val context: Context) {
         val keyCode = if (delta > 0) KeyEvent.KEYCODE_MEDIA_NEXT else KeyEvent.KEYCODE_MEDIA_PREVIOUS
         val steps = kotlin.math.abs(delta).coerceAtMost(5)
         repeat(steps) {
-            sendMediaKey(keyCode)
+            sendMediaKey(keyCode, controller)
         }
+        cachedMediaEntry = null
         _lastMediaEvent.value = "🎵 Selected Track #${absIndex + 1}"
         clearBannerAfterDelay()
         return true
@@ -365,13 +367,13 @@ class MediaControlManager private constructor(private val context: Context) {
         }
     }
 
-    private fun sendMediaKey(keyCode: Int) {
+    private fun sendMediaKey(keyCode: Int, preResolvedController: MediaController? = null) {
         val eventTime = SystemClock.uptimeMillis()
         val down = KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0)
         val up = KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, keyCode, 0)
 
         // 1. Attempt direct control via active MediaSession (Spotify, YT Music, Audible, etc.)
-        val activeController = findPreferredController()
+        val activeController = preResolvedController ?: findPreferredController()
         if (activeController != null) {
             try {
                 activeController.dispatchMediaButtonEvent(down)
@@ -388,6 +390,7 @@ class MediaControlManager private constructor(private val context: Context) {
         audioManager?.dispatchMediaKeyEvent(up)
     }
 
+    @Synchronized
     private fun clearBannerAfterDelay() {
         clearBannerJob?.cancel()
         clearBannerJob = scope.launch {

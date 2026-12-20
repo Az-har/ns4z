@@ -31,7 +31,7 @@ class PulsarNavTileService : TileService() {
         stateObserverJob?.cancel()
         stateObserverJob = serviceScope.launch {
             wifiMgr.mirrorState.collect { mirror ->
-                updateTile(mirror.status)
+                updateTile(mirror.status, mirror.source, mirror.errorMessage)
             }
         }
     }
@@ -82,14 +82,24 @@ class PulsarNavTileService : TileService() {
         }
     }
 
-    private fun updateTile(status: TftMirrorStatus) {
+    private fun updateTile(
+        status: TftMirrorStatus,
+        source: com.pulsarnav.app.wifi.TftMirrorSource,
+        errorMessage: String?
+    ) {
         val tile = qsTile ?: return
+        val btOff = try {
+            val bm = getSystemService(android.bluetooth.BluetoothManager::class.java)
+            bm?.adapter?.isEnabled == false
+        } catch (_: Exception) {
+            false
+        }
         when (status) {
             TftMirrorStatus.STREAMING -> {
                 tile.state = Tile.STATE_ACTIVE
-                tile.label = "TFT Mirroring"
+                tile.label = if (source == com.pulsarnav.app.wifi.TftMirrorSource.LIVE_MAP) "Live TFT Map" else "TFT Mirroring"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = "Streaming 800×480"
+                    tile.subtitle = if (source == com.pulsarnav.app.wifi.TftMirrorSource.LIVE_MAP) "Map 800×480" else "Streaming 800×480"
                 }
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_launcher)
             }
@@ -101,11 +111,19 @@ class PulsarNavTileService : TileService() {
                 }
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_launcher)
             }
+            TftMirrorStatus.ERROR -> {
+                tile.state = Tile.STATE_INACTIVE
+                tile.label = "TFT Mirror Error"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    tile.subtitle = errorMessage?.take(28)?.ifBlank { "Tap to retry" } ?: "Tap to retry"
+                }
+                tile.icon = Icon.createWithResource(this, R.drawable.ic_launcher)
+            }
             else -> {
                 tile.state = Tile.STATE_INACTIVE
                 tile.label = "Cast to Bike"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = "Tap to Mirror HUD"
+                    tile.subtitle = if (btOff) "Bluetooth Off" else "Tap to Mirror HUD"
                 }
                 tile.icon = Icon.createWithResource(this, R.drawable.ic_launcher)
             }

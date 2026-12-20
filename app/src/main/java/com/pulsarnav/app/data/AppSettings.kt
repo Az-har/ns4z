@@ -193,6 +193,7 @@ class AppSettings(context: Context) {
                 KEY_MAINTENANCE_ALERTS, KEY_TELEMETRY_SYNC, KEY_TWO_WHEELER_MODE, KEY_AUTO_CONNECT,
                 KEY_DARK_MODE, KEY_IS_SETUP_COMPLETED, KEY_SKIP_CLUSTER_NAV_WHEN_HEADUNIT,
                 KEY_SMS_REJECT_ENABLED, KEY_TFT_MAP_HEADING_UP, KEY_ROUTE_PREFER_HIGHWAYS,
+                KEY_AUTO_WIFI_MIRROR_ENABLED,
                 KEY_TFT_CAST_AUTO_OPEN_MAPS, KEY_TFT_CAST_ALIGN_LEFT_V2, KEY_TFT_CAST_FORCE_LANDSCAPE -> RestoreAction.PutBoolean(asBoolean())
                 KEY_PRIMARY_NAV_MODE, KEY_TFT_CAST_LAYOUT_V2 -> RestoreAction.PutString(value.toString())
                 else -> when (value) {
@@ -344,19 +345,19 @@ class AppSettings(context: Context) {
         }
 
     var homeAddress: String
-        get() = prefs.getString(KEY_HOME_ADDRESS, "Home") ?: "Home"
+        get() = getSafeString(KEY_HOME_ADDRESS, "Home")
         set(value) {
             prefs.edit().putString(KEY_HOME_ADDRESS, value).apply()
         }
 
     var workAddress: String
-        get() = prefs.getString(KEY_WORK_ADDRESS, "Work") ?: "Work"
+        get() = getSafeString(KEY_WORK_ADDRESS, "Work")
         set(value) {
             prefs.edit().putString(KEY_WORK_ADDRESS, value).apply()
         }
 
     var appTheme: String
-        get() = prefs.getString(KEY_APP_THEME, THEME_WINE_RED) ?: THEME_WINE_RED
+        get() = getSafeString(KEY_APP_THEME, THEME_WINE_RED)
         set(value) {
             prefs.edit().putString(KEY_APP_THEME, value).apply()
         }
@@ -408,7 +409,7 @@ class AppSettings(context: Context) {
         get() = VehicleCatalog.getCountryByCode(selectedCountryCode).currencyCode
 
     var lastConnectedBikeMac: String
-        get() = prefs.getString(KEY_LAST_BIKE_MAC, "") ?: ""
+        get() = getSafeString(KEY_LAST_BIKE_MAC, "")
         set(value) {
             prefs.edit().putString(KEY_LAST_BIKE_MAC, value).apply()
         }
@@ -420,7 +421,7 @@ class AppSettings(context: Context) {
         }
 
     var selectedCountryCode: String
-        get() = prefs.getString(KEY_SELECTED_COUNTRY_CODE, "IN") ?: "IN"
+        get() = getSafeString(KEY_SELECTED_COUNTRY_CODE, "IN")
         set(value) {
             prefs.edit().putString(KEY_SELECTED_COUNTRY_CODE, value).apply()
         }
@@ -432,7 +433,7 @@ class AppSettings(context: Context) {
         }
 
     var preferredNavApp: String
-        get() = prefs.getString(KEY_PREFERRED_NAV_APP, NAV_APP_GOOGLE_MAPS) ?: NAV_APP_GOOGLE_MAPS
+        get() = getSafeString(KEY_PREFERRED_NAV_APP, NAV_APP_GOOGLE_MAPS)
         set(value) {
             prefs.edit().putString(KEY_PREFERRED_NAV_APP, value).apply()
         }
@@ -467,38 +468,39 @@ class AppSettings(context: Context) {
             petrolPricePerLiter = country.defaultFuelPrice
         }
 
-        if (emergencyContactPhone.isBlank() || emergencyContactPhone == "112" || emergencyContactPhone == "911" || emergencyContactPhone == "123") {
+        val isDefaultSosNumber = VehicleCatalog.COUNTRIES.any { it.sosNumber == emergencyContactPhone }
+        if (emergencyContactPhone.isBlank() || isDefaultSosNumber || emergencyContactPhone == "112" || emergencyContactPhone == "911" || emergencyContactPhone == "123") {
             emergencyContactPhone = country.sosNumber
             emergencyContactName = "${country.name} SOS (${country.sosNumber})"
         }
     }
 
     var bikeName: String
-        get() = prefs.getString(KEY_BIKE_NAME, "Pulsar NS400Z") ?: "Pulsar NS400Z"
+        get() = getSafeString(KEY_BIKE_NAME, "Pulsar NS400Z")
         set(value) {
             prefs.edit().putString(KEY_BIKE_NAME, value).apply()
         }
 
     var bikeRegNumber: String
-        get() = prefs.getString(KEY_BIKE_REG, "") ?: ""
+        get() = getSafeString(KEY_BIKE_REG, "")
         set(value) {
             prefs.edit().putString(KEY_BIKE_REG, value).apply()
         }
 
     var bikeModelSpec: String
-        get() = prefs.getString(KEY_BIKE_SPEC, "373.3cc DOHC 4V • 5\" Color TFT") ?: "373.3cc DOHC 4V • 5\" Color TFT"
+        get() = getSafeString(KEY_BIKE_SPEC, "373.3cc DOHC 4V • 5\" Color TFT")
         set(value) {
             prefs.edit().putString(KEY_BIKE_SPEC, value).apply()
         }
 
     var riderName: String
-        get() = prefs.getString(KEY_RIDER_NAME, "") ?: ""
+        get() = getSafeString(KEY_RIDER_NAME, "")
         set(value) {
             prefs.edit().putString(KEY_RIDER_NAME, value).apply()
         }
 
     var riderPhone: String
-        get() = prefs.getString(KEY_RIDER_PHONE, "") ?: ""
+        get() = getSafeString(KEY_RIDER_PHONE, "")
         set(value) {
             prefs.edit().putString(KEY_RIDER_PHONE, value).apply()
         }
@@ -528,91 +530,91 @@ class AppSettings(context: Context) {
         }
 
     var riderBloodGroup: String
-        get() = prefs.getString(KEY_RIDER_BLOOD_GROUP, "Not Specified") ?: "Not Specified"
+        get() = getSafeString(KEY_RIDER_BLOOD_GROUP, "Not Specified")
         set(value) {
             prefs.edit().putString(KEY_RIDER_BLOOD_GROUP, value).apply()
         }
 
     var emergencyContactName: String
-        get() = prefs.getString(KEY_EMERGENCY_CONTACT_NAME, "Emergency Contact") ?: "Emergency Contact"
+        get() = getSafeString(KEY_EMERGENCY_CONTACT_NAME, "Emergency Contact")
         set(value) {
             prefs.edit().putString(KEY_EMERGENCY_CONTACT_NAME, value).apply()
         }
 
     var emergencyContactPhone: String
-        get() = prefs.getString(KEY_EMERGENCY_CONTACT_PHONE, "112") ?: "112"
+        get() = getSafeString(KEY_EMERGENCY_CONTACT_PHONE, "112")
         set(value) {
             prefs.edit().putString(KEY_EMERGENCY_CONTACT_PHONE, value).apply()
         }
 
     var medicalNotes: String
-        get() = prefs.getString(KEY_MEDICAL_NOTES, "") ?: ""
+        get() = getSafeString(KEY_MEDICAL_NOTES, "")
         set(value) {
             prefs.edit().putString(KEY_MEDICAL_NOTES, value).apply()
         }
 
     var docRcNumber: String
-        get() = prefs.getString(KEY_DOC_RC_NUMBER, "") ?: ""
+        get() = getSafeString(KEY_DOC_RC_NUMBER, "")
         set(value) {
             prefs.edit().putString(KEY_DOC_RC_NUMBER, value).apply()
         }
 
     var docRcPath: String
-        get() = prefs.getString(KEY_DOC_RC_PATH, "") ?: ""
+        get() = getSafeString(KEY_DOC_RC_PATH, "")
         set(value) {
             prefs.edit().putString(KEY_DOC_RC_PATH, value).apply()
         }
 
     var docInsurancePolicy: String
-        get() = prefs.getString(KEY_DOC_INSURANCE_POLICY, "") ?: ""
+        get() = getSafeString(KEY_DOC_INSURANCE_POLICY, "")
         set(value) {
             prefs.edit().putString(KEY_DOC_INSURANCE_POLICY, value).apply()
         }
 
     var docInsuranceExpiry: String
-        get() = prefs.getString(KEY_DOC_INSURANCE_EXPIRY, "") ?: ""
+        get() = getSafeString(KEY_DOC_INSURANCE_EXPIRY, "")
         set(value) {
             prefs.edit().putString(KEY_DOC_INSURANCE_EXPIRY, value).apply()
         }
 
     var docInsurancePath: String
-        get() = prefs.getString(KEY_DOC_INSURANCE_PATH, "") ?: ""
+        get() = getSafeString(KEY_DOC_INSURANCE_PATH, "")
         set(value) {
             prefs.edit().putString(KEY_DOC_INSURANCE_PATH, value).apply()
         }
 
     var docPucCert: String
-        get() = prefs.getString(KEY_DOC_PUC_CERT, "") ?: ""
+        get() = getSafeString(KEY_DOC_PUC_CERT, "")
         set(value) {
             prefs.edit().putString(KEY_DOC_PUC_CERT, value).apply()
         }
 
     var docPucExpiry: String
-        get() = prefs.getString(KEY_DOC_PUC_EXPIRY, "") ?: ""
+        get() = getSafeString(KEY_DOC_PUC_EXPIRY, "")
         set(value) {
             prefs.edit().putString(KEY_DOC_PUC_EXPIRY, value).apply()
         }
 
     var docPucPath: String
-        get() = prefs.getString(KEY_DOC_PUC_PATH, "") ?: ""
+        get() = getSafeString(KEY_DOC_PUC_PATH, "")
         set(value) {
             prefs.edit().putString(KEY_DOC_PUC_PATH, value).apply()
         }
 
     var tftWifiSsid: String
-        get() = prefs.getString(KEY_TFT_WIFI_SSID, "") ?: ""
+        get() = getSafeString(KEY_TFT_WIFI_SSID, "")
         set(value) {
             prefs.edit().putString(KEY_TFT_WIFI_SSID, value.trim()).apply()
         }
 
     var tftWifiVin: String
-        get() = prefs.getString(KEY_TFT_WIFI_VIN, "") ?: ""
+        get() = getSafeString(KEY_TFT_WIFI_VIN, "")
         set(value) {
             prefs.edit().putString(KEY_TFT_WIFI_VIN, value.trim()).apply()
         }
 
     var tftWifiPassphrase: String
-        get() = prefs.getString(KEY_TFT_WIFI_PASSPHRASE, "") ?: ""
+        get() = getSafeString(KEY_TFT_WIFI_PASSPHRASE, "")
         set(value) {
             prefs.edit().putString(KEY_TFT_WIFI_PASSPHRASE, value).apply()
         }
@@ -704,14 +706,13 @@ class AppSettings(context: Context) {
         }
 
     var smsRejectMessage: String
-        get() = prefs.getString(KEY_SMS_REJECT_MESSAGE, DEFAULT_REJECT_SMS_TEMPLATE)
-            ?: DEFAULT_REJECT_SMS_TEMPLATE
+        get() = getSafeString(KEY_SMS_REJECT_MESSAGE, DEFAULT_REJECT_SMS_TEMPLATE)
         set(value) {
             prefs.edit().putString(KEY_SMS_REJECT_MESSAGE, value.trim()).apply()
         }
 
     var favPlaceAddress: String
-        get() = prefs.getString(KEY_FAV_PLACE_ADDRESS, "") ?: ""
+        get() = getSafeString(KEY_FAV_PLACE_ADDRESS, "")
         set(value) {
             prefs.edit().putString(KEY_FAV_PLACE_ADDRESS, value.trim()).apply()
         }
@@ -753,28 +754,30 @@ class AppSettings(context: Context) {
         set(value) { prefs.edit().putInt(KEY_NAV_V2_AVOID_BITMASK, value and 0x0F).apply() }
 
     var navV2RecentDestsJson: String
-        get() = prefs.getString(KEY_NAV_V2_RECENT_DESTS_JSON, "[]") ?: "[]"
+        get() = getSafeString(KEY_NAV_V2_RECENT_DESTS_JSON, "[]")
         set(value) { prefs.edit().putString(KEY_NAV_V2_RECENT_DESTS_JSON, value).apply() }
 
     fun getBikeIssues(): MutableList<BikeIssue> {
-        val raw = prefs.getString(KEY_BIKE_ISSUES_JSON, null)
-        if (raw.isNullOrBlank()) {
+        val raw = getSafeString(KEY_BIKE_ISSUES_JSON, "")
+        if (raw.isBlank()) {
             return mutableListOf()
         }
         val list = mutableListOf<BikeIssue>()
         try {
             val array = JSONArray(raw)
             for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                list.add(
-                    BikeIssue(
-                        id = obj.optString("id", UUID.randomUUID().toString()),
-                        title = obj.optString("title", ""),
-                        isResolved = obj.optBoolean("isResolved", false),
-                        category = obj.optString("category", "Mechanical"),
-                        dateLogged = obj.optString("dateLogged", "")
+                try {
+                    val obj = array.getJSONObject(i)
+                    list.add(
+                        BikeIssue(
+                            id = obj.optString("id", UUID.randomUUID().toString()),
+                            title = obj.optString("title", ""),
+                            isResolved = obj.optBoolean("isResolved", false),
+                            category = obj.optString("category", "Mechanical"),
+                            dateLogged = obj.optString("dateLogged", "")
+                        )
                     )
-                )
+                } catch (_: Exception) {}
             }
         } catch (_: Exception) {}
         return list

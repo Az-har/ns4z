@@ -71,4 +71,33 @@ class EmergencySosMessengerTest {
         assertFalse(EmergencySosMessenger.isDebounced(previousSentMs = 10_000L, nowMs = 13_500L))
         assertFalse(EmergencySosMessenger.isDebounced(previousSentMs = 0L, nowMs = 1_000L))
     }
+
+    @Test
+    fun buildSosMessage_tagsStaleLocationAgeWhenFifteenMinutesOrOlder() {
+        val stale = EmergencySosMessenger.buildSosMessage(
+            riderName = "Azhar",
+            bikeName = "Pulsar NS400Z",
+            bikeRegNumber = "",
+            bloodGroup = "Not Specified",
+            medicalNotes = "",
+            lat = 12.971599,
+            lng = 77.594563,
+            accuracyMeters = 20f,
+            locationAgeMinutes = 25L
+        )
+        assertTrue(stale.contains("[25m old]"))
+
+        val fresh = EmergencySosMessenger.buildSosMessage(
+            riderName = "Azhar",
+            bikeName = "Pulsar NS400Z",
+            bikeRegNumber = "",
+            bloodGroup = "Not Specified",
+            medicalNotes = "",
+            lat = 12.971599,
+            lng = 77.594563,
+            accuracyMeters = 20f,
+            locationAgeMinutes = 3L
+        )
+        assertFalse(fresh.contains("old]"))
+    }
 }

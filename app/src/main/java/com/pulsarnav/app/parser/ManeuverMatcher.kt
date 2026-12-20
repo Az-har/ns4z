@@ -233,21 +233,33 @@ object ManeuverMatcher {
 
     private fun normalize(b: Bitmap): BooleanArray? {
         if (b.isRecycled) return null
-        val w = b.width
-        val h = b.height
-        if (w <= 0 || h <= 0) return null
+        val origW = b.width
+        val origH = b.height
+        if (origW <= 0 || origH <= 0) return null
 
         val swBitmap: Bitmap = if (b.config == Bitmap.Config.HARDWARE) {
             b.copy(Bitmap.Config.ARGB_8888, false) ?: return null
         } else {
             b
         }
+        val scaledBitmap: Bitmap = if (origW > 256 || origH > 256) {
+            val scale = RENDER_SIZE.toFloat() / maxOf(origW, origH).toFloat()
+            val targetW = (origW * scale).toInt().coerceAtLeast(1)
+            val targetH = (origH * scale).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(swBitmap, targetW, targetH, true).also {
+                if (swBitmap !== b && it !== swBitmap) swBitmap.recycle()
+            }
+        } else {
+            swBitmap
+        }
+        val w = scaledBitmap.width
+        val h = scaledBitmap.height
         val pixels = IntArray(w * h)
         try {
-            swBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+            scaledBitmap.getPixels(pixels, 0, w, 0, 0, w, h)
         } finally {
-            if (swBitmap !== b) {
-                swBitmap.recycle()
+            if (scaledBitmap !== b) {
+                scaledBitmap.recycle()
             }
         }
 

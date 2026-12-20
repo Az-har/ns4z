@@ -105,16 +105,32 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    @Volatile
-    private var activeNavKey: String? = null
-    @Volatile
-    private var activeNavPackage: String? = null
+    @Volatile private var activeNavKey: String? = null
+    @Volatile private var activeNavPackage: String? = null
+    @Volatile private var cachedDefaultSmsPkg: String? = null
+    @Volatile private var cachedDefaultSmsPkgAtMs: Long = 0L
+    @Volatile private var lastFgsStartAttemptMs: Long = 0L
+
+    private fun resolveCachedDefaultSmsPackage(): String? {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (cachedDefaultSmsPkgAtMs > 0L && now - cachedDefaultSmsPkgAtMs < 5 * 60_000L) {
+            return cachedDefaultSmsPkg
+        }
+        val pkg = try {
+            Telephony.Sms.getDefaultSmsPackage(applicationContext)
+        } catch (_: Exception) {
+            null
+        }
+        cachedDefaultSmsPkg = pkg
+        cachedDefaultSmsPkgAtMs = now
+        return pkg
+    }
 
     private val revertToNavigationRunnable = Runnable {
         _lastWhatsAppAlert.value = null
         val bleManager = BajajBleManager.getInstance(applicationContext)
         val activeStep = _currentNavStep.value
-            ?: com.pulsarnav.app.wifi.TftNavigationMapEngine.getInstance(applicationContext).getCurrentStepForHud()
+            ?: com.pulsarnav.app.wifi.TftNavigationMapEngine.getExistingInstance()?.getCurrentStepForHud()
         if (activeStep != null) {
             Log.d(TAG, "Reverting cluster display back to active navigation stream")
             bleManager.updateNavigationStep(activeStep)
@@ -129,6 +145,8 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         ManeuverMatcher.prime(this)
+        cachedDefaultSmsPkgAtMs = 0L
+        resolveCachedDefaultSmsPackage()
         _diagnostics.value = _diagnostics.value.copy(isConnected = true)
         scanExistingActiveNotifications()
         Log.i(TAG, "Notification Listener connected (Google Maps TBT + WhatsApp Alerts)")
@@ -203,12 +221,7 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
                     val isSms = if (pkg in SMS_PACKAGES) {
                         true
                     } else {
-                        val defaultSmsPkg = try {
-                            Telephony.Sms.getDefaultSmsPackage(applicationContext)
-                        } catch (_: Exception) {
-                            null
-                        }
-                        isKnownSmsPackage(pkg, defaultSmsPkg)
+                        isKnownSmsPackage(pkg, resolveCachedDefaultSmsPackage())
                     }
                     if (isSms) {
                         handleMessagingNotification(sbn, AlertType.SMS)
@@ -311,7 +324,11 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
 
         // Ensure background persistent service is running while navigating without spamming startForegroundService
         if (!BikeBleForegroundService.isRunning()) {
-            BikeBleForegroundService.start(applicationContext)
+            val nowMs = android.os.SystemClock.elapsedRealtime()
+            if (lastFgsStartAttemptMs == 0L || nowMs - lastFgsStartAttemptMs >= 30_000L) {
+                lastFgsStartAttemptMs = nowMs
+                BikeBleForegroundService.start(applicationContext)
+            }
         }
 
         val bleManager = BajajBleManager.getInstance(applicationContext)
@@ -432,8 +449,8 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
             activeNavPackage = null
             _currentNavStep.value = null
             _diagnostics.value = _diagnostics.value.copy(mapsActiveInShade = false)
-            val mapEngine = com.pulsarnav.app.wifi.TftNavigationMapEngine.getInstance(applicationContext)
-            if (mapEngine.hasActiveTbtOwner()) {
+            val mapEngine = com.pulsarnav.app.wifi.TftNavigationMapEngine.getExistingInstance()
+            if (mapEngine != null && mapEngine.hasActiveTbtOwner()) {
                 mapEngine.getCurrentStepForHud()?.let { step ->
                     Log.i(TAG, "External Maps notification removed ($pkg) -> keeping internal Live Map TBT active")
                     BajajBleManager.getInstance(applicationContext).updateNavigationStep(step)

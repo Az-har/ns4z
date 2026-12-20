@@ -4,6 +4,7 @@ import com.pulsarnav.app.model.Maneuver
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GoogleMapsNotificationParserTest {
@@ -146,5 +147,19 @@ class GoogleMapsNotificationParserTest {
             Maneuver.TURN_SHARP_RIGHT,
             ManeuverMatcher.maneuverFor("maneuver_turn_sharp_right")
         )
+    }
+
+    @Test
+    fun parse_rejectsInvalidEtaClockAndTripSummaryAsStepDistance() {
+        val summaryOnly = GoogleMapsNotificationParser.parse(
+            title = "Turn right onto Ring Rd",
+            text = "14.2 km • 28 min",
+            subtext = "99:85 PM"
+        )
+        assertNotNull(summaryOnly)
+        assertEquals(0, summaryOnly!!.distanceMeters)
+        assertEquals(Maneuver.TURN_RIGHT, summaryOnly.maneuver)
+        assertTrue(summaryOnly.etaHour in 1..12)
+        assertTrue(summaryOnly.etaMinute in 0..59)
     }
 }

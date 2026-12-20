@@ -138,6 +138,7 @@ class MainActivity : AppCompatActivity() {
     private var currentTheme: CockpitTheme = getThemeDefinition(AppSettings.THEME_WINE_RED, isLightMode = false)
 
     private var pendingDocType: String? = null
+    private var isBindingToggles: Boolean = false
     private var activeGloveboxSheet: BottomSheetDialog? = null
     private var activeGloveboxView: View? = null
     private var activeServiceHistoryDialog: AlertDialog? = null
@@ -531,6 +532,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        statusDotAnimator?.cancel()
+        statusDotAnimator = null
         try {
             unregisterReceiver(hardwareStateReceiver)
         } catch (_: Exception) {}
@@ -563,6 +566,14 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         renderLogJob?.cancel()
         renderLogJob = null
+        mainUiHandler.removeCallbacksAndMessages(null)
+        statusDotAnimator?.cancel()
+        statusDotAnimator = null
+        activeGloveboxSheet?.dismiss()
+        activeGloveboxSheet = null
+        activeGloveboxView = null
+        activeServiceHistoryDialog?.dismiss()
+        activeServiceHistoryDialog = null
         fullscreenTftDialog?.dismiss()
         fullscreenTftDialog = null
         fullscreenTftImageView = null
@@ -666,6 +677,7 @@ class MainActivity : AppCompatActivity() {
         val tabKey = tabIdToKey(currentActiveTabId)
         outState.putString("active_tab_key", tabKey)
         outState.putString("key_pending_wifi_action", pendingWifiActionType.name)
+        outState.putString("key_pending_doc_type", pendingDocType)
         if (::binding.isInitialized) {
             outState.putInt("account_scroll_y", binding.tabSettings.root.scrollY)
         }
@@ -678,6 +690,7 @@ class MainActivity : AppCompatActivity() {
         super.onRestoreInstanceState(savedInstanceState)
         val savedKey = savedInstanceState.getString("active_tab_key")
         val savedPendingAction = savedInstanceState.getString("key_pending_wifi_action")
+        pendingDocType = savedInstanceState.getString("key_pending_doc_type")
         if (savedPendingAction != null) {
             try {
                 pendingWifiActionType = PendingWifiActionType.valueOf(savedPendingAction)
@@ -814,6 +827,8 @@ class MainActivity : AppCompatActivity() {
 
         val isAccount = targetView === binding.tabSettings.root
         isAccountTabVisible.value = isAccount
+        val mirrorMgr = TftWifiMirrorManager.getInstance(this)
+        mirrorMgr.setDebugPreviewVisible(isAccount || fullscreenTftDialog?.isShowing == true)
         if (isAccount) {
             if (!alreadyVisible && resetAccountScrollToTop) {
                 binding.tabSettings.root.scrollTo(0, 0)
@@ -822,7 +837,6 @@ class MainActivity : AppCompatActivity() {
                 renderDebugLogsUi(DebugLogRepository.entries.value, forceRender = true)
             }
         } else if (fullscreenTftDialog?.isShowing != true) {
-            val mirrorMgr = TftWifiMirrorManager.getInstance(this)
             if (mirrorMgr.isLocalPreviewActiveFlow.value) {
                 mirrorMgr.stopLocalDebugPreview()
             }
@@ -1037,17 +1051,22 @@ class MainActivity : AppCompatActivity() {
         val records = maintenanceManager.getServiceHistory()
         val totalServiceSpent = records.sumOf { it.getNumericCost() }
         val currency = appSettings.currentCurrencySymbol
-        val serviceInterval = MaintenanceManager.SERVICE_INTERVAL_KM
+        val maint = maintenanceManager.status.value
+        val serviceInterval = if (maint.nextServiceTargetOdoKm <= 750.0) 500.0 else MaintenanceManager.SERVICE_INTERVAL_KM
 
         binding.tabSupport.tvSupportTotalInvested.text = String.format(Locale.US, "%s%.0f", currency, totalServiceSpent)
         binding.tabSupport.tvSupportServiceRecordsCount.text = String.format(Locale.US, "%d service(s) logged", records.size)
 
-        val maint = maintenanceManager.status.value
         if (maint.isServiceOverdue) {
             binding.tabSupport.tvSupportServiceRemaining.text = "OVERDUE"
             binding.tabSupport.tvSupportServiceRemainingUnit.visibility = View.GONE
             binding.tabSupport.tvSupportServiceRemaining.setTextColor(ContextCompat.getColor(this, R.color.status_disconnected))
-            binding.tabSupport.tvServiceHistorySummary.text = "Service Overdue • Immediate maintenance required"
+            binding.tabSupport.tvServiceHistorySummary.text = String.format(
+                Locale.US,
+                "Target %.0f km overdue by %.0f km",
+                maint.nextServiceTargetOdoKm,
+                maint.serviceOverdueKm
+            )
             binding.tabSupport.progressSupportService.progress = 100
             binding.tabSupport.tvSupportHealthNote.text = "Schedule periodic service to maintain engine longevity"
         } else {
@@ -1212,7 +1231,12 @@ class MainActivity : AppCompatActivity() {
             when (bleManager.connectionState.value) {
                 is BleConnectionState.Connected -> {
                     bleManager.disconnect()
-                    BikeBleForegroundService.stop(this)
+                    val mirrorStatus = TftWifiMirrorManager.getInstance(this).mirrorState.value.status
+                    val mirrorActive = mirrorStatus != TftMirrorStatus.IDLE && mirrorStatus != TftMirrorStatus.ERROR
+                    val navActive = TftNavigationMapEngine.getInstance(this).uiState.value.routeActive
+                    if (!mirrorActive && !navActive) {
+                        BikeBleForegroundService.stop(this)
+                    }
                 }
                 is BleConnectionState.Scanning -> bleManager.stopScan()
                 else -> checkAndStartScan(silent = false)
@@ -1241,6 +1265,7 @@ class MainActivity : AppCompatActivity() {
                 requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
                 wifiMgr.switchHeadlessModeIfActive(AppSettings.TFT_MODE_LIVE_MAP)
                 if (mirrorState.source == TftMirrorSource.LIVE_SCREEN_CAST) {
+                    BikeBleForegroundService.dropMediaProjection(this, keepWifiMirror = true)
                     wifiMgr.startPreferredHeadlessMirroring()
                 }
                 showFeedback("Switched to Open TFT Map (Default • 800×480)")
@@ -2182,12 +2207,19 @@ class MainActivity : AppCompatActivity() {
                 setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 setOnClickListener {
                     provideHapticFeedback()
-                    maintenanceManager.deleteServiceRecord(rec.id)
-                    recordSyncTime()
-                    updateServiceHistorySummary()
-                    updateBikeInvestmentDisplay()
-                    showFeedback("Record deleted")
-                    showServiceHistoryDialog()
+                    MaterialAlertDialogBuilder(this@MainActivity, R.style.ObsidianAlertDialog)
+                        .setTitle("Delete Service Record?")
+                        .setMessage("Remove '${rec.title}' (${rec.date}) from your service history?")
+                        .setPositiveButton("Delete") { _, _ ->
+                            maintenanceManager.deleteServiceRecord(rec.id)
+                            recordSyncTime()
+                            updateServiceHistorySummary()
+                            updateBikeInvestmentDisplay()
+                            showFeedback("Record deleted")
+                            showServiceHistoryDialog()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
                 }
             }
             rowActions.addView(btnDelete)
@@ -2866,48 +2898,69 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveUploadedDocument(uri: Uri, docType: String?) {
         if (docType == null) return
-        var targetFile: File? = null
-        try {
-            val mime = contentResolver.getType(uri) ?: "application/octet-stream"
-            val mappedExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
-            val extension = when {
-                !mappedExt.isNullOrBlank() && mappedExt.length <= 5 -> mappedExt.lowercase(Locale.US)
-                mime.contains("pdf", ignoreCase = true) -> "pdf"
-                mime.contains("png", ignoreCase = true) -> "png"
-                mime.contains("webp", ignoreCase = true) -> "webp"
-                else -> "jpg"
-            }
-            val docsDir = File(filesDir, "documents").apply { mkdirs() }
-            val createdFile = File(docsDir, "${docType}_${System.currentTimeMillis()}.$extension")
-            targetFile = createdFile
+        val maxBytes = 20L * 1024L * 1024L
+        lifecycleScope.launch {
+            var targetFile: File? = null
+            try {
+                val createdFile = withContext(Dispatchers.IO) {
+                    val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                    val mappedExt = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)
+                    val extension = when {
+                        !mappedExt.isNullOrBlank() && mappedExt.length <= 5 -> mappedExt.lowercase(Locale.US)
+                        mime.contains("pdf", ignoreCase = true) -> "pdf"
+                        mime.contains("png", ignoreCase = true) -> "png"
+                        mime.contains("webp", ignoreCase = true) -> "webp"
+                        else -> "jpg"
+                    }
+                    val docsDir = File(filesDir, "documents").apply { mkdirs() }
+                    val file = File(docsDir, "${docType}_${System.currentTimeMillis()}.$extension")
+                    targetFile = file
 
-            val input = contentResolver.openInputStream(uri)
-                ?: throw java.io.IOException("Unable to read selected document")
-            input.use { stream ->
-                createdFile.outputStream().use { output ->
-                    stream.copyTo(output)
+                    val input = contentResolver.openInputStream(uri)
+                        ?: throw java.io.IOException("Unable to read selected document")
+                    input.use { stream ->
+                        file.outputStream().use { output ->
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val read = stream.read(buf)
+                                if (read < 0) break
+                                total += read
+                                if (total > maxBytes) {
+                                    throw java.io.IOException("Document exceeds 20 MB limit")
+                                }
+                                output.write(buf, 0, read)
+                            }
+                        }
+                    }
+                    file
+                }
+
+                if (isDestroyed || isFinishing) return@launch
+                val oldPath = when (docType) {
+                    "rc" -> appSettings.docRcPath.also { appSettings.docRcPath = createdFile.absolutePath }
+                    "insurance" -> appSettings.docInsurancePath.also { appSettings.docInsurancePath = createdFile.absolutePath }
+                    "puc" -> appSettings.docPucPath.also { appSettings.docPucPath = createdFile.absolutePath }
+                    else -> null
+                }
+
+                if (!oldPath.isNullOrBlank() && oldPath != createdFile.absolutePath) {
+                    withContext(Dispatchers.IO) {
+                        File(oldPath).takeIf { it.exists() }?.delete()
+                    }
+                }
+
+                recordSyncTime()
+                updateDocumentsSummary()
+                activeGloveboxView?.let { v -> activeGloveboxSheet?.let { s -> bindGloveboxData(v, s) } }
+                provideHapticFeedback()
+                showFeedback("Document uploaded successfully!")
+            } catch (e: Exception) {
+                targetFile?.takeIf { it.exists() }?.delete()
+                if (!isDestroyed && !isFinishing) {
+                    showFeedback("Failed to upload document: ${e.message}", isAlert = true)
                 }
             }
-
-            val oldPath = when (docType) {
-                "rc" -> appSettings.docRcPath.also { appSettings.docRcPath = createdFile.absolutePath }
-                "insurance" -> appSettings.docInsurancePath.also { appSettings.docInsurancePath = createdFile.absolutePath }
-                "puc" -> appSettings.docPucPath.also { appSettings.docPucPath = createdFile.absolutePath }
-                else -> null
-            }
-
-            if (!oldPath.isNullOrBlank() && oldPath != createdFile.absolutePath) {
-                File(oldPath).takeIf { it.exists() }?.delete()
-            }
-
-            recordSyncTime()
-            updateDocumentsSummary()
-            activeGloveboxView?.let { v -> activeGloveboxSheet?.let { s -> bindGloveboxData(v, s) } }
-            provideHapticFeedback()
-            showFeedback("Document uploaded successfully!")
-        } catch (e: Exception) {
-            targetFile?.takeIf { it.exists() }?.delete()
-            showFeedback("Failed to upload document: ${e.message}", isAlert = true)
         }
     }
 
@@ -3009,7 +3062,11 @@ class MainActivity : AppCompatActivity() {
             bodyText = "BLE, TFT navigation, and telemetry logs are stored locally on your phone with masked PII. You can report an issue on GitHub or open SOS / emergency services.",
             actions = listOf(
                 M3InfoActionSpec("Report Issue on GitHub (Az-har/ns4z)", isHighlighted = true) {
-                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Az-har/ns4z/issues")))
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Az-har/ns4z/issues")))
+                    } catch (e: Exception) {
+                        showFeedback("No browser available: ${e.message}", isAlert = true)
+                    }
                 },
                 M3InfoActionSpec("Open Emergency SOS & ICE SMS") {
                     showEmergencyQuickActionsSheet()
@@ -3024,6 +3081,7 @@ class MainActivity : AppCompatActivity() {
         // Auto-Connect Switch
         binding.tabSettings.switchAutoConnect.isChecked = bleManager.isAutoConnectEnabled
         binding.tabSettings.switchAutoConnect.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingToggles) return@setOnCheckedChangeListener
             bleManager.isAutoConnectEnabled = isChecked
             if (isChecked) {
                 checkAndStartScan(silent = true)
@@ -3037,6 +3095,7 @@ class MainActivity : AppCompatActivity() {
         // Two-Wheeler Mode Switch
         binding.tabSettings.switchTwoWheeler.isChecked = appSettings.isTwoWheelerMode
         binding.tabSettings.switchTwoWheeler.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingToggles) return@setOnCheckedChangeListener
             appSettings.isTwoWheelerMode = isChecked
         }
         binding.tabSettings.rowTwoWheeler.setOnClickListener {
@@ -3047,6 +3106,7 @@ class MainActivity : AppCompatActivity() {
         // Auto Park Switch
         binding.tabSettings.switchAutoPark.isChecked = appSettings.isAutoParkEnabled
         binding.tabSettings.switchAutoPark.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingToggles) return@setOnCheckedChangeListener
             appSettings.isAutoParkEnabled = isChecked
         }
         binding.tabSettings.rowAutoPark.setOnClickListener {
@@ -3057,6 +3117,7 @@ class MainActivity : AppCompatActivity() {
         // Ride Tracking Switch
         binding.tabSettings.switchRideTracking.isChecked = appSettings.isRideTrackingEnabled
         binding.tabSettings.switchRideTracking.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingToggles) return@setOnCheckedChangeListener
             appSettings.isRideTrackingEnabled = isChecked
         }
         binding.tabSettings.rowRideTracking.setOnClickListener {
@@ -3067,6 +3128,7 @@ class MainActivity : AppCompatActivity() {
         // Media Control Switch
         binding.tabSettings.switchMediaControl.isChecked = appSettings.isMediaControlEnabled
         binding.tabSettings.switchMediaControl.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingToggles) return@setOnCheckedChangeListener
             appSettings.isMediaControlEnabled = isChecked
         }
         binding.tabSettings.rowMediaControl.setOnClickListener {
@@ -3077,6 +3139,7 @@ class MainActivity : AppCompatActivity() {
         // WhatsApp Alerts Switch
         binding.tabSettings.switchWhatsAppAlerts.isChecked = appSettings.isWhatsAppAlertsEnabled
         binding.tabSettings.switchWhatsAppAlerts.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingToggles) return@setOnCheckedChangeListener
             appSettings.isWhatsAppAlertsEnabled = isChecked
         }
         binding.tabSettings.rowWhatsAppAlerts.setOnClickListener {
@@ -3087,6 +3150,7 @@ class MainActivity : AppCompatActivity() {
         // Telemetry Switch
         binding.tabSettings.switchTelemetry.isChecked = appSettings.isTelemetrySyncEnabled
         binding.tabSettings.switchTelemetry.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingToggles) return@setOnCheckedChangeListener
             appSettings.isTelemetrySyncEnabled = isChecked
         }
         binding.tabSettings.rowTelemetry.setOnClickListener {
@@ -3097,6 +3161,7 @@ class MainActivity : AppCompatActivity() {
         // Headunit Cluster Skip Switch
         binding.tabSettings.switchSkipHeadunitNav.isChecked = appSettings.isSkipClusterNavWhenHeadunit
         binding.tabSettings.switchSkipHeadunitNav.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingToggles) return@setOnCheckedChangeListener
             provideHapticFeedback()
             appSettings.isSkipClusterNavWhenHeadunit = isChecked
             showFeedback(
@@ -3112,6 +3177,7 @@ class MainActivity : AppCompatActivity() {
         // Reject-with-SMS Auto-Reply Switch & Template
         updateSmsRejectUi()
         binding.tabSettings.switchSmsReject.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingToggles) return@setOnCheckedChangeListener
             appSettings.isSmsRejectEnabled = isChecked
             updateSmsRejectUi()
             if (isChecked && ContextCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
@@ -3901,18 +3967,24 @@ class MainActivity : AppCompatActivity() {
 
             val (freshPreview, _) = EmergencySosMessenger.buildSosMessageFromAppState(this, appSettings)
             val dispatchDirectOrFallback = {
-                when (val result = EmergencySosMessenger.sendSosToIce(this, appSettings)) {
-                    is SosDispatchResult.SentDirect -> {
-                        dialog.dismiss()
-                        val gpsNote = if (result.hasLocationFix) "with GPS pin" else "without GPS lock"
-                        showFeedback("SOS SMS sent $gpsNote to $iceName (${result.destinationPhone})")
+                lifecycleScope.launch {
+                    val result = withContext(Dispatchers.IO) {
+                        EmergencySosMessenger.sendSosToIce(this@MainActivity, appSettings)
                     }
-                    is SosDispatchResult.FallbackComposerOpened -> {
-                        dialog.dismiss()
-                        showFeedback(result.reason)
-                    }
-                    is SosDispatchResult.Failed -> {
-                        showFeedback(result.reason, isAlert = true)
+                    if (isDestroyed || isFinishing) return@launch
+                    when (result) {
+                        is SosDispatchResult.SentDirect -> {
+                            if (dialog.isShowing) dialog.dismiss()
+                            val gpsNote = if (result.hasLocationFix) "with GPS pin" else "without GPS lock"
+                            showFeedback("SOS SMS sent $gpsNote to $iceName (${result.destinationPhone})")
+                        }
+                        is SosDispatchResult.FallbackComposerOpened -> {
+                            if (dialog.isShowing) dialog.dismiss()
+                            showFeedback(result.reason)
+                        }
+                        is SosDispatchResult.Failed -> {
+                            showFeedback(result.reason, isAlert = true)
+                        }
                     }
                 }
             }
@@ -4272,15 +4344,43 @@ class MainActivity : AppCompatActivity() {
         layout.addView(tvDesc)
         layout.addView(etPassphrase)
 
-        MaterialAlertDialogBuilder(this)
+        val unlockDialog = MaterialAlertDialogBuilder(this)
             .setTitle("Unlock Encrypted Vault")
             .setView(layout)
-            .setPositiveButton("Unlock & Restore") { _, _ ->
-                val pass = etPassphrase.text.toString().trim()
-                executeVaultImport(rawContent, pass)
-            }
+            .setPositiveButton("Unlock & Restore", null)
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+        unlockDialog.setOnShowListener {
+            val btn = unlockDialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            btn.setOnClickListener {
+                val pass = etPassphrase.text.toString().trim()
+                if (pass.isEmpty()) {
+                    etPassphrase.error = "Enter passphrase"
+                    return@setOnClickListener
+                }
+                btn.isEnabled = false
+                lifecycleScope.launch {
+                    val result = withContext(Dispatchers.Default) {
+                        DataVaultManager.getInstance(this@MainActivity).importVaultFromInput(rawContent, pass)
+                    }
+                    if (isDestroyed || isFinishing) return@launch
+                    btn.isEnabled = true
+                    result.onSuccess { summary ->
+                        unlockDialog.dismiss()
+                        val name = summary.riderName.ifBlank { summary.bikeName.ifBlank { "Bike" } }
+                        showFeedback("Vault Restored: ${summary.tripsImported} trips, ${summary.fuelEntriesImported} fuel logs for $name")
+                        try {
+                            refreshAllUiAfterVaultImport()
+                        } catch (e: Exception) {
+                            android.util.Log.e("PulsarNav", "Error refreshing UI after vault import", e)
+                        }
+                    }.onFailure { err ->
+                        etPassphrase.error = err.message ?: "Incorrect passphrase"
+                    }
+                }
+            }
+        }
+        unlockDialog.show()
     }
 
     private fun executeVaultImport(rawContent: String, passphrase: String?) {
@@ -4325,15 +4425,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun executeQrImport(rawValue: String, passphrase: String? = null) {
-        val result = DataVaultManager.getInstance(this).importFromQrPayload(rawValue, passphrase)
-        result.onSuccess { msg ->
-            showFeedback(msg)
-            refreshAllUiAfterVaultImport()
-        }.onFailure { err ->
-            if (err is VaultPassphraseRequiredException) {
-                showDecryptQrPassphraseDialog(rawValue)
-            } else {
-                showFeedback("QR Error: ${err.message}", isAlert = true)
+        lifecycleScope.launch {
+            val result = withContext(Dispatchers.Default) {
+                DataVaultManager.getInstance(this@MainActivity).importFromQrPayload(rawValue, passphrase)
+            }
+            if (isDestroyed || isFinishing) return@launch
+            result.onSuccess { msg ->
+                showFeedback(msg)
+                refreshAllUiAfterVaultImport()
+            }.onFailure { err ->
+                if (err is VaultPassphraseRequiredException) {
+                    showDecryptQrPassphraseDialog(rawValue)
+                } else {
+                    showFeedback("QR Error: ${err.message}", isAlert = true)
+                }
             }
         }
     }
@@ -4356,14 +4461,38 @@ class MainActivity : AppCompatActivity() {
         layout.addView(tvDesc)
         layout.addView(etPass)
 
-        MaterialAlertDialogBuilder(this)
+        val qrDialog = MaterialAlertDialogBuilder(this)
             .setTitle("Unlock Migration QR")
             .setView(layout)
-            .setPositiveButton("Unlock") { _, _ ->
-                executeQrImport(rawQrPayload, etPass.text.toString().trim())
-            }
+            .setPositiveButton("Unlock", null)
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+        qrDialog.setOnShowListener {
+            val btn = qrDialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            btn.setOnClickListener {
+                val pass = etPass.text.toString().trim()
+                if (pass.isEmpty()) {
+                    etPass.error = "Enter passphrase"
+                    return@setOnClickListener
+                }
+                btn.isEnabled = false
+                lifecycleScope.launch {
+                    val result = withContext(Dispatchers.Default) {
+                        DataVaultManager.getInstance(this@MainActivity).importFromQrPayload(rawQrPayload, pass)
+                    }
+                    if (isDestroyed || isFinishing) return@launch
+                    btn.isEnabled = true
+                    result.onSuccess { msg ->
+                        qrDialog.dismiss()
+                        showFeedback(msg)
+                        refreshAllUiAfterVaultImport()
+                    }.onFailure { err ->
+                        etPass.error = err.message ?: "Incorrect passphrase"
+                    }
+                }
+            }
+        }
+        qrDialog.show()
     }
 
     private fun launchGoogleCodeScanner() {
@@ -4385,15 +4514,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshAllUiAfterVaultImport() {
-        binding.tabSettings.switchAutoConnect.isChecked = appSettings.isAutoConnectEnabled
-        binding.tabSettings.switchTwoWheeler.isChecked = appSettings.isTwoWheelerMode
-        binding.tabSettings.switchAutoPark.isChecked = appSettings.isAutoParkEnabled
-        binding.tabSettings.switchRideTracking.isChecked = appSettings.isRideTrackingEnabled
-        binding.tabSettings.switchMediaControl.isChecked = appSettings.isMediaControlEnabled
-        binding.tabSettings.switchWhatsAppAlerts.isChecked = appSettings.isWhatsAppAlertsEnabled
-        binding.tabSettings.switchTelemetry.isChecked = appSettings.isTelemetrySyncEnabled
-        binding.tabSettings.switchSkipHeadunitNav.isChecked = appSettings.isSkipClusterNavWhenHeadunit
-        binding.tabSettings.switchSmsReject.isChecked = appSettings.isSmsRejectEnabled
+        isBindingToggles = true
+        try {
+            binding.tabSettings.switchAutoConnect.isChecked = appSettings.isAutoConnectEnabled
+            binding.tabSettings.switchTwoWheeler.isChecked = appSettings.isTwoWheelerMode
+            binding.tabSettings.switchAutoPark.isChecked = appSettings.isAutoParkEnabled
+            binding.tabSettings.switchRideTracking.isChecked = appSettings.isRideTrackingEnabled
+            binding.tabSettings.switchMediaControl.isChecked = appSettings.isMediaControlEnabled
+            binding.tabSettings.switchWhatsAppAlerts.isChecked = appSettings.isWhatsAppAlertsEnabled
+            binding.tabSettings.switchTelemetry.isChecked = appSettings.isTelemetrySyncEnabled
+            binding.tabSettings.switchSkipHeadunitNav.isChecked = appSettings.isSkipClusterNavWhenHeadunit
+            binding.tabSettings.switchSmsReject.isChecked = appSettings.isSmsRejectEnabled
+        } finally {
+            isBindingToggles = false
+        }
+        val desiredNightMode = if (appSettings.isDarkMode) {
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+        } else {
+            androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+        }
+        if (androidx.appcompat.app.AppCompatDelegate.getDefaultNightMode() != desiredNightMode) {
+            androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(desiredNightMode)
+        }
         updateFuelPriceUi()
         updateBikeInfoDisplay()
         updateDocumentsSummary()
@@ -4828,6 +4970,12 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) {
                 if (isSyncing) return
                 lastEditedWasLiters = false
+                if (s.isNullOrBlank()) {
+                    isSyncing = true
+                    etLiters?.setText("")
+                    isSyncing = false
+                    return
+                }
                 val cost = parseDecimal(s) ?: return
                 isSyncing = true
                 val lit = FuelEconomyCalculator.litersFromCost(cost, activeRate())
@@ -4842,6 +4990,12 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) {
                 if (isSyncing) return
                 lastEditedWasLiters = true
+                if (s.isNullOrBlank()) {
+                    isSyncing = true
+                    etCost?.setText("")
+                    isSyncing = false
+                    return
+                }
                 val lit = parseDecimal(s) ?: return
                 isSyncing = true
                 val cost = FuelEconomyCalculator.costFromLiters(lit, activeRate())
@@ -5212,6 +5366,7 @@ class MainActivity : AppCompatActivity() {
             appSettings.tftMirrorMode = AppSettings.TFT_MODE_HUD
             wifiMgr.switchHeadlessModeIfActive(AppSettings.TFT_MODE_HUD)
             if (mirrorState.source == TftMirrorSource.LIVE_SCREEN_CAST) {
+                BikeBleForegroundService.dropMediaProjection(this, keepWifiMirror = true)
                 wifiMgr.startPreferredHeadlessMirroring()
             }
         }
@@ -5474,18 +5629,12 @@ class MainActivity : AppCompatActivity() {
     private fun updateHardwareReadinessUi() {
         val btAdapter = (getSystemService(BLUETOOTH_SERVICE) as? BluetoothManager)?.adapter
         val isBtOn = btAdapter?.isEnabled == true
-        val locManager = getSystemService(LOCATION_SERVICE) as? LocationManager
-        val isGpsOn = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            locManager?.isLocationEnabled == true
-        } else {
-            locManager?.isProviderEnabled(LocationManager.GPS_PROVIDER) == true
-        }
+        val isGpsOn = isDeviceLocationEnabled()
         val isGpsRequiredForBle = Build.VERSION.SDK_INT < Build.VERSION_CODES.S
-        val hasFineLoc = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
         val missingBle = getMissingBlePermissions()
         val hasBlePerms = missingBle.isEmpty()
-        val hasPerms = hasBlePerms && hasFineLoc
+        val hasPerms = getMissingPermissions().isEmpty()
 
         binding.chipBtWarning.visibility = if (!isBtOn) View.VISIBLE else View.GONE
         binding.chipGpsWarning.visibility = if (!isGpsOn) View.VISIBLE else View.GONE
@@ -5907,11 +6056,7 @@ class MainActivity : AppCompatActivity() {
                     wasLiveCastActive = true
                     window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 } else {
-                    if (active && mirror.source == TftMirrorSource.LIVE_MAP) {
-                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    } else {
-                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    }
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     if (wasLiveCastActive && requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
                         wasLiveCastActive = false
                         requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -6192,7 +6337,9 @@ class MainActivity : AppCompatActivity() {
                         bleManager.simulatedAlert,
                         callManager.callInfo
                     ) { _, _, _, _ -> Unit }.collectLatest {
-                        wifiMgr.refreshDebugCockpitFrame()
+                        if (wifiMgr.isLocalPreviewActiveFlow.value) {
+                            wifiMgr.refreshDebugCockpitFrame()
+                        }
                     }
                 }
 
@@ -6419,6 +6566,7 @@ class MainActivity : AppCompatActivity() {
         fullscreenTftMetricsView = tvMetrics
         fullscreenTftTouchView = tvTouch
         fullscreenTftDialog = dialog
+        wifiMgr.setDebugPreviewVisible(true)
 
         dialog.setOnDismissListener {
             if (fullscreenTftDialog === dialog) {
@@ -6427,6 +6575,7 @@ class MainActivity : AppCompatActivity() {
                 fullscreenTftMetricsView = null
                 fullscreenTftTouchView = null
                 lastFullscreenFrameIndex = -1L
+                wifiMgr.setDebugPreviewVisible(isAccountTabVisible.value)
                 if (!isAccountTabVisible.value && wifiMgr.isLocalPreviewActiveFlow.value) {
                     wifiMgr.stopLocalDebugPreview()
                 }
@@ -6469,8 +6618,7 @@ class MainActivity : AppCompatActivity() {
         val errCount = DebugLogRepository.errorCount.value
 
         if (isDebugLogPaused && !forceRender) {
-            val filteredCount = DebugLogRepository.filterEntries(entries, filterSnapshot).size
-            dbg.tvDebugLogStats.text = "$filteredCount/${entries.size} • $errCount err • PAUSED"
+            dbg.tvDebugLogStats.text = "PAUSED • ${entries.size} total • $errCount err"
             return
         }
 
@@ -6548,6 +6696,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showTftWifiConfigDialog() {
+        var configDialog: AlertDialog? = null
         val container = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL
             val pad = dpToPx(20)
@@ -6584,6 +6733,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 12f
                 setTextColor(ContextCompat.getColor(this@MainActivity, R.color.amber_accent))
                 setOnClickListener {
+                    configDialog?.dismiss()
                     promptEnableWifi(PendingWifiActionType.CONFIG_DIALOG) { showTftWifiConfigDialog() }
                 }
             }
@@ -6801,7 +6951,11 @@ class MainActivity : AppCompatActivity() {
                 showFeedback("TFT Wi-Fi credentials cleared")
             }
             .setNegativeButton("Cancel", null)
-            .show()
+            .create()
+            .also {
+                configDialog = it
+                it.show()
+            }
     }
 
     private fun startTftRouteFromSharedInput(rawInput: String) {
@@ -6972,6 +7126,7 @@ class MainActivity : AppCompatActivity() {
 
         fun onRouteResolvedUi(ok: Boolean, fallbackLabel: String, message: String, autoDismissSheet: Boolean, subtitleHint: String? = null) {
             runOnUiThread {
+                if (isDestroyed || isFinishing || !dialog.isShowing) return@runOnUiThread
                 pbResolving.visibility = View.GONE
                 btnStart.isEnabled = true
                 if (ok) {
@@ -7230,7 +7385,11 @@ class MainActivity : AppCompatActivity() {
         if (initialInput.isNullOrBlank()) {
             val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
             val clipText = try {
-                cm?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+                if (cm?.primaryClipDescription?.hasMimeType("text/*") == true) {
+                    cm.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+                } else {
+                    null
+                }
             } catch (_: Exception) {
                 null
             }
@@ -7653,6 +7812,7 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
+                    var lastNotifDiagKey: Pair<Boolean, Boolean>? = null
                     combine(
                         GoogleMapsNotificationListener.currentNavStep,
                         GoogleMapsNotificationListener.diagnostics,
@@ -7692,7 +7852,11 @@ class MainActivity : AppCompatActivity() {
                             binding.tabSettings.tvManeuverIcon.text = "⬆"
                             binding.tabSettings.tvEtaBadge.text = "-- min ETA"
                         }
-                        updateNotificationAccessUi()
+                        val diagKey = diag.isConnected to diag.mapsActiveInShade
+                        if (diagKey != lastNotifDiagKey) {
+                            lastNotifDiagKey = diagKey
+                            updateNotificationAccessUi()
+                        }
 
                         // Update Active TFT Live Navigation Dashboard Card
                         val isTftNavRunning = mapUi.routeActive || mapUi.isLoadingRoute || mapUi.isRerouting
@@ -8168,7 +8332,7 @@ class MainActivity : AppCompatActivity() {
                         binding.tabSupport.tvSupportServiceRemaining.text = String.format(Locale.US, "%.0f", s.serviceRemainingKm.coerceAtLeast(0.0))
                         binding.tabSupport.tvSupportServiceRemainingUnit.visibility = View.VISIBLE
                         binding.tabSupport.tvSupportServiceRemaining.setTextColor(currentTheme.accentColor)
-                        val serviceInterval = MaintenanceManager.SERVICE_INTERVAL_KM
+                        val serviceInterval = if (s.nextServiceTargetOdoKm <= 750.0) 500.0 else MaintenanceManager.SERVICE_INTERVAL_KM
                         val serviceElapsed = (serviceInterval - s.serviceRemainingKm.coerceIn(0.0, serviceInterval))
                         val serviceProgress = ((serviceElapsed / serviceInterval) * 100).toInt().coerceIn(0, 100)
                         binding.tabSupport.progressSupportService.progress = serviceProgress
@@ -8367,7 +8531,7 @@ class MainActivity : AppCompatActivity() {
         ) { values, spinnerVal ->
             appSettings.riderBloodGroup = spinnerVal ?: appSettings.riderBloodGroup
             appSettings.emergencyContactName = values[0].ifBlank { "Family / ICE" }
-            appSettings.emergencyContactPhone = values[1].ifBlank { "112" }
+            appSettings.emergencyContactPhone = values[1].ifBlank { appSettings.getActiveCountryProfile().sosNumber }
             appSettings.medicalNotes = values[2].ifBlank { "No known allergies" }
             updateEmergencyHomeCard()
             recordSyncTime()

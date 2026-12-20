@@ -58,12 +58,16 @@ object GoogleMapsNotificationParser {
             return null // Rerouting
         }
 
-        // 1. Step Distance (check ongoing activity primaryInfo first, then title, then text)
+        // 1. Step Distance (check ongoing activity primaryInfo first, then title, then non-summary text)
         var parsedStepDist = parseDistanceMeters(sPrimaryInfo)
         if (parsedStepDist < 0) {
             parsedStepDist = parseDistanceMeters(sTitle)
         }
-        if (parsedStepDist < 0) {
+        if (parsedStepDist < 0 &&
+            !sText.contains("•") &&
+            !sText.contains("·") &&
+            !ETA_MIN_REGEX.matcher(sText).find()
+        ) {
             parsedStepDist = parseDistanceMeters(sText)
         }
         val stepDist = parsedStepDist.coerceAtLeast(0)
@@ -331,10 +335,17 @@ object GoogleMapsNotificationParser {
         val ampm = m.group(3)?.lowercase()
 
         val isAm = when (ampm) {
-            "am" -> true
-            "pm" -> false
+            "am" -> {
+                if (h !in 0..12 || min !in 0..59) return null
+                true
+            }
+            "pm" -> {
+                if (h !in 0..12 || min !in 0..59) return null
+                false
+            }
             else -> {
                 // 24-hour fallback
+                if (h !in 0..23 || min !in 0..59) return null
                 val am = h < 12
                 if (h == 0) h = 12
                 else if (h > 12) h -= 12

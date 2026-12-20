@@ -333,4 +333,32 @@ class TftWifiProtocolTest {
         val headerLen = ((frame[3].toInt() and 0xFF) shl 8) or (frame[4].toInt() and 0xFF)
         assertEquals(clipped.size + 5, headerLen)
     }
+
+    @Test
+    fun encodeAndStreamJpegChunks_matchesEncodeJpegFrameChunksByteForByte() {
+        for (size in listOf(320, 1006, 1007, 4520, 18_340)) {
+            val jpeg = ByteArray(size) { ((it * 37 + size) and 0xFF).toByte() }
+            val expected = TftUdpFrameEncoder.encodeJpegFrameChunks(
+                jpeg = jpeg,
+                cipher = TftUdpFrameEncoder.createEncryptCipher(),
+                length = size
+            )
+            val streamed = ArrayList<ByteArray>()
+            val outBuf = ByteArray(1024)
+            val ok = TftUdpFrameEncoder.encodeAndStreamJpegChunks(
+                jpeg = jpeg,
+                length = size,
+                cipher = TftUdpFrameEncoder.createEncryptCipher(),
+                outBuf = outBuf
+            ) { buf, encLen ->
+                streamed.add(buf.copyOf(encLen))
+                true
+            }
+            assertTrue("Expected stream ok for size=$size", ok)
+            assertEquals("Chunk count mismatch for size=$size", expected.size, streamed.size)
+            for (i in expected.indices) {
+                assertTrue("Chunk $i mismatch for size=$size", expected[i].contentEquals(streamed[i]))
+            }
+        }
+    }
 }

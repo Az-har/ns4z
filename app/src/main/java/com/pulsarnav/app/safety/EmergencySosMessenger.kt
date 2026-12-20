@@ -48,6 +48,7 @@ object EmergencySosMessenger {
     private val smsLock = Any()
     @Volatile
     private var lastSentElapsedMs: Long = 0L
+    private var isSendingSms: Boolean = false
 
     fun normalizePhoneNumber(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
@@ -91,7 +92,8 @@ object EmergencySosMessenger {
         lat: Double?,
         lng: Double?,
         accuracyMeters: Float? = null,
-        odometerKm: Double? = null
+        odometerKm: Double? = null,
+        locationAgeMinutes: Long? = null
     ): String {
         val who = riderName.trim().ifBlank { "NS4Z Rider" }
         val lines = mutableListOf<String>()
@@ -101,11 +103,15 @@ object EmergencySosMessenger {
             val accTag = accuracyMeters?.takeIf { it > 0f && it <= 5000f }
                 ?.let { " (~${it.toInt()}m)" }
                 ?: ""
+            val ageTag = locationAgeMinutes?.takeIf { it >= 15L }
+                ?.let { " [${it}m old]" }
+                ?: ""
             lines.add(
                 String.format(
                     Locale.US,
-                    "Location%s: https://maps.google.com/?q=%.6f,%.6f",
+                    "Location%s%s: https://maps.google.com/?q=%.6f,%.6f",
                     accTag,
+                    ageTag,
                     lat,
                     lng
                 )
@@ -190,6 +196,9 @@ object EmergencySosMessenger {
         } catch (_: Exception) {
             0.0
         }
+        val ageMinutes = loc?.time?.takeIf { it > 0L }?.let {
+            ((System.currentTimeMillis() - it) / 60_000L).coerceAtLeast(0L)
+        }
         val msg = buildSosMessage(
             riderName = settings.riderName,
             bikeName = settings.bikeName,
@@ -199,7 +208,8 @@ object EmergencySosMessenger {
             lat = loc?.latitude,
             lng = loc?.longitude,
             accuracyMeters = loc?.accuracy,
-            odometerKm = odoKm
+            odometerKm = odoKm,
+            locationAgeMinutes = ageMinutes
         )
         return msg to (loc != null)
     }
@@ -216,48 +226,58 @@ object EmergencySosMessenger {
         }
 
         synchronized(smsLock) {
+            if (isSendingSms) {
+                return SosDispatchResult.Failed("SOS alert is already being sent...")
+            }
             if (isDebounced(lastSentElapsedMs, nowElapsedMs)) {
                 return SosDispatchResult.Failed("SOS alert was just dispatched — wait a moment before resending.")
             }
+            isSendingSms = true
         }
 
-        val (message, hasFix) = buildSosMessageFromAppState(context, settings)
-        val masked = DebugLogRepository.maskPhoneNumber(cleanPhone)
+        try {
+            val (message, hasFix) = buildSosMessageFromAppState(context, settings)
+            val masked = DebugLogRepository.maskPhoneNumber(cleanPhone)
 
-        if (!hasSendSmsPermission(context)) {
-            return if (openSmsComposer(context, cleanPhone, message)) {
-                SosDispatchResult.FallbackComposerOpened(cleanPhone, "SMS permission disabled — opened Messages draft for $masked")
-            } else {
-                SosDispatchResult.Failed("SEND_SMS permission is required to send SOS SMS.")
-            }
-        }
-
-        return try {
-            val smsManager = resolveDefaultSmsManager(context)
-            if (smsManager == null) {
+            if (!hasSendSmsPermission(context)) {
                 return if (openSmsComposer(context, cleanPhone, message)) {
-                    SosDispatchResult.FallbackComposerOpened(cleanPhone, "Direct SMS service unavailable — opened Messages draft")
+                    SosDispatchResult.FallbackComposerOpened(cleanPhone, "SMS permission disabled — opened Messages draft for $masked")
                 } else {
-                    SosDispatchResult.Failed("SMS service unavailable on this device.")
+                    SosDispatchResult.Failed("SEND_SMS permission is required to send SOS SMS.")
                 }
             }
-            val parts = smsManager.divideMessage(message)
-            if (parts.size > 1) {
-                smsManager.sendMultipartTextMessage(cleanPhone, null, parts, null, null)
-            } else {
-                smsManager.sendTextMessage(cleanPhone, null, message, null, null)
+
+            return try {
+                val smsManager = resolveDefaultSmsManager(context)
+                if (smsManager == null) {
+                    return if (openSmsComposer(context, cleanPhone, message)) {
+                        SosDispatchResult.FallbackComposerOpened(cleanPhone, "Direct SMS service unavailable — opened Messages draft")
+                    } else {
+                        SosDispatchResult.Failed("SMS service unavailable on this device.")
+                    }
+                }
+                val parts = smsManager.divideMessage(message)
+                if (parts.size > 1) {
+                    smsManager.sendMultipartTextMessage(cleanPhone, null, parts, null, null)
+                } else {
+                    smsManager.sendTextMessage(cleanPhone, null, message, null, null)
+                }
+                synchronized(smsLock) {
+                    lastSentElapsedMs = nowElapsedMs
+                }
+                DebugLogRepository.telephony("SOS", "Emergency SOS SMS sent to $masked (gpsFix=$hasFix)")
+                SosDispatchResult.SentDirect(cleanPhone, message, hasFix)
+            } catch (e: Exception) {
+                DebugLogRepository.error("SOS", "Direct SOS SMS failed for $masked: ${e.message}")
+                if (openSmsComposer(context, cleanPhone, message)) {
+                    SosDispatchResult.FallbackComposerOpened(cleanPhone, "Direct SMS failed — opened Messages draft")
+                } else {
+                    SosDispatchResult.Failed("Failed to send SOS SMS: ${e.message ?: "unknown error"}")
+                }
             }
+        } finally {
             synchronized(smsLock) {
-                lastSentElapsedMs = nowElapsedMs
-            }
-            DebugLogRepository.telephony("SOS", "Emergency SOS SMS sent to $masked (gpsFix=$hasFix)")
-            SosDispatchResult.SentDirect(cleanPhone, message, hasFix)
-        } catch (e: Exception) {
-            DebugLogRepository.error("SOS", "Direct SOS SMS failed for $masked: ${e.message}")
-            if (openSmsComposer(context, cleanPhone, message)) {
-                SosDispatchResult.FallbackComposerOpened(cleanPhone, "Direct SMS failed — opened Messages draft")
-            } else {
-                SosDispatchResult.Failed("Failed to send SOS SMS: ${e.message ?: "unknown error"}")
+                isSendingSms = false
             }
         }
     }

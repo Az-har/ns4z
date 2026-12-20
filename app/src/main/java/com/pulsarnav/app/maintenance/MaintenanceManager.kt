@@ -224,6 +224,8 @@ class MaintenanceManager private constructor(private val context: Context) {
         }
     }
 
+    private val stateLock = Any()
+
     @Volatile
     private var notificationChannelRegistered = false
 
@@ -291,11 +293,13 @@ class MaintenanceManager private constructor(private val context: Context) {
     }
 
     fun addDistance(km: Double) {
-        val currentOdo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
-        val newOdo = currentOdo + km
-        prefs.edit().putString(KEY_ODO, MaintenanceMath.formatDecimal(newOdo)).apply()
-        decayFuelAfterDistance(km)
-        _status.value = computeStatus()
+        synchronized(stateLock) {
+            val currentOdo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
+            val newOdo = currentOdo + km
+            prefs.edit().putString(KEY_ODO, MaintenanceMath.formatDecimal(newOdo)).apply()
+            decayFuelAfterDistance(km)
+            _status.value = computeStatus()
+        }
         checkAndSendMaintenanceReminders()
     }
 
@@ -318,32 +322,38 @@ class MaintenanceManager private constructor(private val context: Context) {
     }
 
     fun setOdometer(newOdo: Double) {
-        prefs.edit().putString(KEY_ODO, MaintenanceMath.formatDecimal(newOdo)).apply()
-        _status.value = computeStatus()
+        synchronized(stateLock) {
+            prefs.edit().putString(KEY_ODO, MaintenanceMath.formatDecimal(newOdo)).apply()
+            _status.value = computeStatus()
+        }
         checkAndSendMaintenanceReminders()
     }
 
     fun markChainLubed() {
-        val currentOdo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
-        prefs.edit().putString(KEY_LAST_CHAIN_LUBE, MaintenanceMath.formatDecimal(currentOdo)).apply()
-        _status.value = computeStatus()
+        synchronized(stateLock) {
+            val currentOdo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
+            prefs.edit().putString(KEY_LAST_CHAIN_LUBE, MaintenanceMath.formatDecimal(currentOdo)).apply()
+            _status.value = computeStatus()
+        }
         checkAndSendMaintenanceReminders()
     }
 
     fun markServiceDone() {
-        val currentOdo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
-        prefs.edit().putString(KEY_LAST_SERVICE, MaintenanceMath.formatDecimal(currentOdo)).apply()
+        synchronized(stateLock) {
+            val currentOdo = MaintenanceMath.parseDecimal(prefs.getString(KEY_ODO, "0.0")) ?: 0.0
+            prefs.edit().putString(KEY_LAST_SERVICE, MaintenanceMath.formatDecimal(currentOdo)).apply()
 
-        // Advance to next milestone
-        val currentTarget = MaintenanceMath.parseDecimal(prefs.getString(KEY_NEXT_SERVICE_TARGET_ODO, null))
-            ?: MaintenanceMath.defaultServiceTargetOdo(currentOdo)
-        val nextTarget = when {
-            currentTarget <= 750.0 -> 5000.0 // 1st service done -> 2nd is 5,000 km
-            currentTarget <= 5000.0 -> 10000.0 // 2nd service done -> 3rd is 10,000 km
-            else -> currentOdo + SERVICE_INTERVAL_KM
+            // Advance to next milestone without shrinking overdue or early-service intervals
+            val currentTarget = MaintenanceMath.parseDecimal(prefs.getString(KEY_NEXT_SERVICE_TARGET_ODO, null))
+                ?: MaintenanceMath.defaultServiceTargetOdo(currentOdo)
+            val nextTarget = when {
+                currentTarget <= 750.0 -> 5000.0 // 1st service done -> 2nd is 5,000 km
+                currentTarget <= 5000.0 -> 10000.0 // 2nd service done -> 3rd is 10,000 km
+                else -> maxOf(currentOdo, currentTarget) + SERVICE_INTERVAL_KM
+            }
+            prefs.edit().putString(KEY_NEXT_SERVICE_TARGET_ODO, MaintenanceMath.formatDecimal(nextTarget)).apply()
+            _status.value = computeStatus()
         }
-        prefs.edit().putString(KEY_NEXT_SERVICE_TARGET_ODO, MaintenanceMath.formatDecimal(nextTarget)).apply()
-        _status.value = computeStatus()
         checkAndSendMaintenanceReminders()
     }
 
@@ -376,8 +386,8 @@ class MaintenanceManager private constructor(private val context: Context) {
             val alertPrefs = context.getSharedPreferences("pulsarnav_maintenance_alerts", Context.MODE_PRIVATE)
             val lubeCycleKey = kotlin.math.round(getLastChainLubeKm() * 10.0).toLong()
 
-            // 1. Chain Lube Reminder (1..100 km threshold based on elapsed distance since last lube)
-            if (currentStatus.chainLubeRemainingKm in 1.0..100.0) {
+            // 1. Chain Lube Reminder (<=100 km threshold based on elapsed distance since last lube)
+            if (currentStatus.chainLubeRemainingKm > 0.0 && currentStatus.chainLubeRemainingKm <= 100.0) {
                 val lastNotifiedCycle = alertPrefs.getLong("last_chain_soon_cycle", Long.MIN_VALUE)
                 if (lubeCycleKey != lastNotifiedCycle) {
                     val notif = NotificationCompat.Builder(context, "pulsarnav_maintenance_channel")
@@ -406,9 +416,9 @@ class MaintenanceManager private constructor(private val context: Context) {
                 }
             }
 
-            // 2. Periodic Service Reminder (1..300 km threshold)
+            // 2. Periodic Service Reminder (<=300 km threshold)
             val targetOdo = currentStatus.nextServiceTargetOdoKm
-            if (currentStatus.serviceRemainingKm in 1.0..300.0) {
+            if (currentStatus.serviceRemainingKm > 0.0 && currentStatus.serviceRemainingKm <= 300.0) {
                 val lastNotifiedTarget = alertPrefs.getFloat("last_notified_service_target", -1f)
                 if (Math.abs(lastNotifiedTarget.toDouble() - targetOdo) > 5.0) {
                     val notif = NotificationCompat.Builder(context, "pulsarnav_maintenance_channel")
@@ -453,84 +463,100 @@ class MaintenanceManager private constructor(private val context: Context) {
         try {
             val array = JSONArray(raw)
             for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                val itemsList = mutableListOf<ServiceItem>()
-                val itemsArr = obj.optJSONArray("items")
-                if (itemsArr != null) {
-                    for (j in 0 until itemsArr.length()) {
-                        val itemObj = itemsArr.getJSONObject(j)
-                        val name = itemObj.optString("name", "")
-                        val cost = itemObj.optDouble("cost", 0.0)
-                        if (name.isNotBlank()) {
-                            itemsList.add(ServiceItem(name, cost))
+                try {
+                    val obj = array.getJSONObject(i)
+                    val itemsList = mutableListOf<ServiceItem>()
+                    val itemsArr = obj.optJSONArray("items")
+                    if (itemsArr != null) {
+                        for (j in 0 until itemsArr.length()) {
+                            try {
+                                val itemObj = itemsArr.getJSONObject(j)
+                                val name = itemObj.optString("name", "")
+                                val cost = itemObj.optDouble("cost", 0.0)
+                                if (name.isNotBlank()) {
+                                    itemsList.add(ServiceItem(name, cost))
+                                }
+                            } catch (_: Exception) {}
                         }
                     }
-                }
-                list.add(
-                    ServiceRecord(
-                        id = obj.optString("id", UUID.randomUUID().toString()),
-                        date = obj.optString("date", "Today"),
-                        odoKm = obj.optDouble("odoKm", 0.0),
-                        title = obj.optString("title", "Periodic Service"),
-                        workshop = obj.optString("workshop", "Self / Workshop"),
-                        notes = obj.optString("notes", ""),
-                        cost = obj.optString("cost", "₹0"),
-                        items = itemsList
+                    list.add(
+                        ServiceRecord(
+                            id = obj.optString("id", UUID.randomUUID().toString()),
+                            date = obj.optString("date", "Today"),
+                            odoKm = obj.optDouble("odoKm", 0.0),
+                            title = obj.optString("title", "Periodic Service"),
+                            workshop = obj.optString("workshop", "Self / Workshop"),
+                            notes = obj.optString("notes", ""),
+                            cost = obj.optString("cost", "₹0"),
+                            items = itemsList
+                        )
                     )
-                )
+                } catch (_: Exception) {}
             }
         } catch (_: Exception) {
         }
         return list
     }
 
-    fun saveServiceHistory(records: List<ServiceRecord>) {
-        val array = JSONArray()
-        for (rec in records) {
-            val obj = JSONObject()
-            obj.put("id", rec.id)
-            obj.put("date", rec.date)
-            obj.put("odoKm", rec.odoKm)
-            obj.put("title", rec.title)
-            obj.put("workshop", rec.workshop)
-            obj.put("notes", rec.notes)
-            obj.put("cost", rec.cost)
+    fun saveServiceHistory(records: List<ServiceRecord>, updateLastServiceFromRecords: Boolean = true) {
+        synchronized(stateLock) {
+            val array = JSONArray()
+            for (rec in records) {
+                val obj = JSONObject()
+                obj.put("id", rec.id)
+                obj.put("date", rec.date)
+                obj.put("odoKm", rec.odoKm)
+                obj.put("title", rec.title)
+                obj.put("workshop", rec.workshop)
+                obj.put("notes", rec.notes)
+                obj.put("cost", rec.cost)
 
-            val itemsArr = JSONArray()
-            for (item in rec.items) {
-                val itemObj = JSONObject()
-                itemObj.put("name", item.name)
-                itemObj.put("cost", item.cost)
-                itemsArr.put(itemObj)
+                val itemsArr = JSONArray()
+                for (item in rec.items) {
+                    val itemObj = JSONObject()
+                    itemObj.put("name", item.name)
+                    itemObj.put("cost", item.cost)
+                    itemsArr.put(itemObj)
+                }
+                obj.put("items", itemsArr)
+
+                array.put(obj)
             }
-            obj.put("items", itemsArr)
-
-            array.put(obj)
+            val editor = prefs.edit().putString(KEY_SERVICE_HISTORY_JSON, array.toString())
+            if (updateLastServiceFromRecords) {
+                val maxServiceOdo = records.maxOfOrNull { it.odoKm } ?: 0.0
+                editor.putString(KEY_LAST_SERVICE, MaintenanceMath.formatDecimal(maxServiceOdo))
+            }
+            editor.apply()
+            _status.value = computeStatus()
         }
-        prefs.edit().putString(KEY_SERVICE_HISTORY_JSON, array.toString()).apply()
-        val maxServiceOdo = records.maxOfOrNull { it.odoKm } ?: 0.0
-        prefs.edit().putString(KEY_LAST_SERVICE, MaintenanceMath.formatDecimal(maxServiceOdo)).apply()
-        _status.value = computeStatus()
     }
 
     fun addServiceRecord(record: ServiceRecord) {
-        val current = getServiceHistory()
-        current.add(0, record)
-        saveServiceHistory(current)
-    }
-
-    fun updateServiceRecord(record: ServiceRecord) {
-        val current = getServiceHistory()
-        val index = current.indexOfFirst { it.id == record.id }
-        if (index != -1) {
-            current[index] = record
+        synchronized(stateLock) {
+            val current = getServiceHistory()
+            current.add(0, record)
             saveServiceHistory(current)
         }
     }
 
+    fun updateServiceRecord(record: ServiceRecord) {
+        synchronized(stateLock) {
+            val current = getServiceHistory()
+            val index = current.indexOfFirst { it.id == record.id }
+            if (index != -1) {
+                current[index] = record
+                saveServiceHistory(current)
+            }
+        }
+    }
+
     fun deleteServiceRecord(id: String) {
-        val current = getServiceHistory()
-        current.removeAll { it.id == id }
-        saveServiceHistory(current)
+        synchronized(stateLock) {
+            val current = getServiceHistory()
+            if (current.removeAll { it.id == id }) {
+                saveServiceHistory(current, updateLastServiceFromRecords = false)
+            }
+        }
     }
 }

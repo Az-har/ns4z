@@ -67,22 +67,21 @@ class BluetoothIgnitionReceiver : BroadcastReceiver() {
             BluetoothDevice.ACTION_ACL_DISCONNECTED -> {
                 Log.i(TAG, "Cluster ACL_DISCONNECTED ($deviceName) — scheduling debounced trip/parking check...")
                 bleManager.onSystemAclDisconnected()
-                try {
-                    BikeBleForegroundService.stopTftMirror(context)
-                } catch (_: Exception) {}
+                if (!bleManager.isLinkReady) {
+                    try {
+                        BikeBleForegroundService.stopTftMirror(context)
+                    } catch (_: Exception) {}
+                }
             }
         }
     }
 
     private fun isBikeDevice(name: String, address: String, context: Context): Boolean {
-        val lower = name.lowercase()
-        if (lower.contains("bajaj") || lower.contains("pulsar") || lower.contains("rouser") || lower.contains("ns400") || lower.contains("1854") || lower.contains("cluster")) {
-            return true
-        }
         val savedMac = AppSettings.getInstance(context).lastConnectedBikeMac
         if (savedMac.isNotBlank() && address.equals(savedMac, ignoreCase = true)) {
             return true
         }
-        return false
+        val lower = name.lowercase()
+        return lower.contains("bajaj") || lower.contains("pulsar") || lower.contains("rouser") || lower.contains("ns400")
     }
 }

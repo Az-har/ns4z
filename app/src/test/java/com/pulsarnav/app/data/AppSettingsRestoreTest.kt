@@ -91,5 +91,9 @@ class AppSettingsRestoreTest {
             RestoreAction.PutBoolean(false),
             AppSettings.coerceRestoreValue(AppSettings.KEY_TFT_CAST_ALIGN_LEFT_V2, 0) { false }
         )
+        assertEquals(
+            RestoreAction.PutBoolean(true),
+            AppSettings.coerceRestoreValue(AppSettings.KEY_AUTO_WIFI_MIRROR_ENABLED, "true") { false }
+        )
     }
 }

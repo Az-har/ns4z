@@ -600,6 +600,7 @@ object TftNavV2Codec {
 
     fun buildResponse(cmd: Int, payload: ByteArray?): ByteArray {
         val body = payload ?: ByteArray(0)
+        require(body.size <= 0xFFFF) { "NAV_V2 response payload exceeds 65535 bytes: ${body.size}" }
         val out = ByteArray(5 + body.size)
         out[0] = TftWifiProtocol.TYPE_PHONE_RESPONSE.toByte()
         out[1] = TftWifiProtocol.GROUP_DATA.toByte()
@@ -732,7 +733,7 @@ object TftUdpFrameEncoder {
         )
     }
 
-    fun computeCrc32Int(data: ByteArray, offset: Int = 0, length: Int = data.size): Int {
+    fun computeCrc32Int(data: ByteArray, offset: Int = 0, length: Int = (data.size - offset)): Int {
         val crc = crcThreadLocal.get() ?: CRC32().also { crcThreadLocal.set(it) }
         crc.reset()
         crc.update(data, offset, length)
@@ -806,6 +807,64 @@ object TftUdpFrameEncoder {
         return packets
     }
 
+    /**
+     * Zero-allocation streaming variant of [encodeJpegFrameChunks] for the 15 FPS UDP sender thread.
+     * Writes each AES-CBC encrypted chunk directly into [outBuf] (>= 1024B) and invokes [onPacket](outBuf, encLen).
+     * Wire format is byte-for-byte identical to [encodeJpegFrameChunks].
+     */
+    inline fun encodeAndStreamJpegChunks(
+        jpeg: ByteArray,
+        length: Int,
+        cipher: Cipher,
+        outBuf: ByteArray,
+        onPacket: (ByteArray, Int) -> Boolean
+    ): Boolean {
+        val totalLen = length.coerceIn(0, jpeg.size)
+        if (totalLen == 0 || totalLen >= TftWifiProtocol.UDP_MAX_JPEG_BYTES || outBuf.size < 1024) {
+            return false
+        }
+        val crc = computeCrc32Int(jpeg, 0, totalLen)
+        val minScratchSize = max(
+            if (totalLen <= TftWifiProtocol.UDP_FIRST_CHUNK_BYTES) 4 + totalLen + 4 else 4 + TftWifiProtocol.UDP_FIRST_CHUNK_BYTES,
+            TftWifiProtocol.UDP_NEXT_CHUNK_BYTES + 4
+        )
+        val scratchPlain = getScratchPlain(minScratchSize)
+
+        if (totalLen <= TftWifiProtocol.UDP_FIRST_CHUNK_BYTES) {
+            writeIntBE(scratchPlain, 0, totalLen)
+            System.arraycopy(jpeg, 0, scratchPlain, 4, totalLen)
+            writeIntBE(scratchPlain, 4 + totalLen, crc)
+            val encLen = cipher.doFinal(scratchPlain, 0, 4 + totalLen + 4, outBuf, 0)
+            return onPacket(outBuf, encLen)
+        }
+
+        writeIntBE(scratchPlain, 0, totalLen)
+        System.arraycopy(jpeg, 0, scratchPlain, 4, TftWifiProtocol.UDP_FIRST_CHUNK_BYTES)
+        var encLen = cipher.doFinal(scratchPlain, 0, 4 + TftWifiProtocol.UDP_FIRST_CHUNK_BYTES, outBuf, 0)
+        if (!onPacket(outBuf, encLen)) return false
+
+        var offset = TftWifiProtocol.UDP_FIRST_CHUNK_BYTES
+        while (offset < totalLen) {
+            if (offset + TftWifiProtocol.UDP_NEXT_CHUNK_BYTES < totalLen) {
+                encLen = cipher.doFinal(jpeg, offset, TftWifiProtocol.UDP_NEXT_CHUNK_BYTES, outBuf, 0)
+                if (!onPacket(outBuf, encLen)) return false
+                offset += TftWifiProtocol.UDP_NEXT_CHUNK_BYTES
+            } else {
+                val remaining = totalLen - offset
+                System.arraycopy(jpeg, offset, scratchPlain, 0, remaining)
+                writeIntBE(scratchPlain, remaining, crc)
+                encLen = cipher.doFinal(scratchPlain, 0, remaining + 4, outBuf, 0)
+                return onPacket(outBuf, encLen)
+            }
+        }
+        return true
+    }
+
+    @PublishedApi
+    internal fun getScratchPlain(minSize: Int): ByteArray =
+        scratchPlainThreadLocal.get()?.takeIf { it.size >= minSize }
+            ?: ByteArray(minSize).also { scratchPlainThreadLocal.set(it) }
+
     fun selectNextQuality(currentQuality: Int, encodedSize: Int): Int = when {
         encodedSize > TftWifiProtocol.UDP_TARGET_JPEG_BYTES ->
             max(TftWifiProtocol.UDP_MIN_JPEG_QUALITY, currentQuality - 2)
@@ -822,7 +881,8 @@ object TftUdpFrameEncoder {
         return max(TftWifiProtocol.UDP_MIN_JPEG_QUALITY, min(proportional, currentQuality - 5))
     }
 
-    private fun writeIntBE(buf: ByteArray, offset: Int, value: Int) {
+    @PublishedApi
+    internal fun writeIntBE(buf: ByteArray, offset: Int, value: Int) {
         buf[offset] = ((value ushr 24) and 0xFF).toByte()
         buf[offset + 1] = ((value ushr 16) and 0xFF).toByte()
         buf[offset + 2] = ((value ushr 8) and 0xFF).toByte()

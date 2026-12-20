@@ -144,10 +144,11 @@ class RideTracker private constructor(private val context: Context) {
             return
         }
         try {
+            val mainLooper = android.os.Looper.getMainLooper()
             if (hasFine && lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 5f, locationListener)
+                lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 2000L, 5f, locationListener, mainLooper)
             } else if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 5f, locationListener)
+                lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2000L, 5f, locationListener, mainLooper)
             } else {
                 synchronized(stateLock) { isTracking = false }
             }
@@ -199,28 +200,36 @@ class RideTracker private constructor(private val context: Context) {
      * preventing duplicates by ID and updating lifetime statistics.
      */
     fun importTrips(importedTrips: List<Trip>): Int {
-        val current = _tripHistory.value.toMutableList()
-        val existingIds = current.map { it.id }.toSet()
-        var addedCount = 0
-        for (t in importedTrips) {
-            if (t.id !in existingIds) {
-                current.add(t)
-                addedCount++
+        val sorted: List<Trip>
+        val addedCount: Int
+        synchronized(stateLock) {
+            val current = _tripHistory.value.toMutableList()
+            val existingIds = current.map { it.id }.toSet()
+            var added = 0
+            for (t in importedTrips) {
+                if (t.id !in existingIds) {
+                    current.add(t)
+                    added++
+                }
             }
-        }
-        if (addedCount > 0) {
-            val sorted = current.sortedByDescending { it.startTimeMs }
+            addedCount = added
+            if (added == 0) return 0
+            sorted = current.sortedByDescending { it.startTimeMs }
             _tripHistory.value = sorted
-            saveTrips(sorted)
         }
+        saveTrips(sorted)
         return addedCount
     }
 
     private fun saveTrip(trip: Trip) {
-        val current = _tripHistory.value.toMutableList()
-        current.add(0, trip)
-        _tripHistory.value = current
-        saveTrips(current)
+        val updated: List<Trip>
+        synchronized(stateLock) {
+            val current = _tripHistory.value.toMutableList()
+            current.add(0, trip)
+            updated = current
+            _tripHistory.value = updated
+        }
+        saveTrips(updated)
     }
 
     private fun saveTrips(trips: List<Trip>) {
@@ -250,19 +259,21 @@ class RideTracker private constructor(private val context: Context) {
         try {
             val array = JSONArray(raw)
             for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                list.add(
-                    Trip(
-                        id = obj.getString("id"),
-                        startTimeMs = obj.getLong("startTimeMs"),
-                        endTimeMs = obj.getLong("endTimeMs"),
-                        distanceKm = obj.getDouble("distanceKm"),
-                        durationSec = obj.getLong("durationSec"),
-                        topSpeedKmh = obj.getDouble("topSpeedKmh"),
-                        avgSpeedKmh = obj.getDouble("avgSpeedKmh"),
-                        routeTitle = obj.optString("routeTitle", "Pulsar Ride")
+                try {
+                    val obj = array.getJSONObject(i)
+                    list.add(
+                        Trip(
+                            id = obj.getString("id"),
+                            startTimeMs = obj.getLong("startTimeMs"),
+                            endTimeMs = obj.getLong("endTimeMs"),
+                            distanceKm = obj.getDouble("distanceKm"),
+                            durationSec = obj.getLong("durationSec"),
+                            topSpeedKmh = obj.getDouble("topSpeedKmh"),
+                            avgSpeedKmh = obj.getDouble("avgSpeedKmh"),
+                            routeTitle = obj.optString("routeTitle", "Pulsar Ride")
+                        )
                     )
-                )
+                } catch (_: Exception) {}
             }
         } catch (_: Exception) {}
         return list

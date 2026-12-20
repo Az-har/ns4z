@@ -184,9 +184,11 @@ class ClusterPhonebookManager private constructor(private val context: Context) 
         return results
     }
 
-    fun getLatestMissedCall(): ClusterRecentCallEntry? {
-        val current = cachedMissed.get()
-        if (current.isNotEmpty()) return current.first()
+    fun getLatestMissedCall(forceRefresh: Boolean = false): ClusterRecentCallEntry? {
+        if (!forceRefresh) {
+            val current = cachedMissed.get()
+            if (current.isNotEmpty()) return current.first()
+        }
         queryRecentCalls()
         return cachedMissed.get().firstOrNull()
     }
@@ -253,7 +255,7 @@ class ClusterPhonebookManager private constructor(private val context: Context) 
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-            Log.i(TAG, "Started ACTION_CALL for $displayName")
+            Log.i(TAG, "Started ACTION_CALL for ${DebugLogRepository.maskPersonName(displayName)}")
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed placing cluster call: ${e.message}")

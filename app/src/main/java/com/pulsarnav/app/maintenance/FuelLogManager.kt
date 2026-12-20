@@ -284,39 +284,41 @@ class FuelLogManager private constructor(private val context: Context) {
         try {
             val array = JSONArray(raw)
             for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                list.add(
-                    FuelEntry(
-                        id = obj.getString("id"),
-                        timestampMs = obj.getLong("timestampMs"),
-                        odometerKm = obj.getDouble("odometerKm"),
-                        liters = obj.getDouble("liters"),
-                        totalCostInr = obj.getDouble("totalCostInr"),
-                        calculatedKmpl = if (obj.has("calculatedKmpl") && !obj.isNull("calculatedKmpl")) {
-                            obj.getDouble("calculatedKmpl")
-                        } else {
-                            null
-                        },
-                        isFullTank = obj.optBoolean("isFullTank", true).let { rawFull ->
-                            val ft = FuelFillType.fromRaw(obj.optString("fillType", ""), rawFull)
-                            ft == FuelFillType.FULL_TANK
-                        },
-                        pricePerLiter = if (obj.has("pricePerLiter") && !obj.isNull("pricePerLiter")) {
-                            obj.optDouble("pricePerLiter", 0.0)
-                        } else {
-                            0.0
-                        },
-                        fillType = FuelFillType.fromRaw(
-                            obj.optString("fillType", ""),
-                            obj.optBoolean("isFullTank", true)
-                        ),
-                        tankBarsAfter = if (obj.has("tankBarsAfter") && !obj.isNull("tankBarsAfter")) {
-                            obj.optInt("tankBarsAfter")
-                        } else {
-                            null
-                        }
+                try {
+                    val obj = array.getJSONObject(i)
+                    list.add(
+                        FuelEntry(
+                            id = obj.getString("id"),
+                            timestampMs = obj.getLong("timestampMs"),
+                            odometerKm = obj.getDouble("odometerKm"),
+                            liters = obj.getDouble("liters"),
+                            totalCostInr = obj.getDouble("totalCostInr"),
+                            calculatedKmpl = if (obj.has("calculatedKmpl") && !obj.isNull("calculatedKmpl")) {
+                                obj.getDouble("calculatedKmpl")
+                            } else {
+                                null
+                            },
+                            isFullTank = obj.optBoolean("isFullTank", true).let { rawFull ->
+                                val ft = FuelFillType.fromRaw(obj.optString("fillType", ""), rawFull)
+                                ft == FuelFillType.FULL_TANK
+                            },
+                            pricePerLiter = if (obj.has("pricePerLiter") && !obj.isNull("pricePerLiter")) {
+                                obj.optDouble("pricePerLiter", 0.0)
+                            } else {
+                                0.0
+                            },
+                            fillType = FuelFillType.fromRaw(
+                                obj.optString("fillType", ""),
+                                obj.optBoolean("isFullTank", true)
+                            ),
+                            tankBarsAfter = if (obj.has("tankBarsAfter") && !obj.isNull("tankBarsAfter")) {
+                                obj.optInt("tankBarsAfter")
+                            } else {
+                                null
+                            }
+                        )
                     )
-                )
+                } catch (_: Exception) {}
             }
         } catch (_: Exception) {}
         return FuelEconomyCalculator.recalculateChainedStats(list)

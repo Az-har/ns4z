@@ -291,7 +291,7 @@ class DataVaultManager private constructor(private val context: Context) {
             )
         }
         val vaultDir = File(context.cacheDir, "vault").apply { mkdirs() }
-        clearExportCache()
+        pruneExportCache()
         val timeStamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val json = exportVaultJson()
         val payload = if (encrypted) VaultCrypto.encrypt(json, passphrase!!) else json
@@ -513,10 +513,12 @@ class DataVaultManager private constructor(private val context: Context) {
             val parkObj = root.optJSONObject("parking")
             if (parkObj != null && parkObj.has("lat") && parkObj.has("lng")) {
                 val addr: String? = if (parkObj.has("address") && !parkObj.isNull("address")) parkObj.getString("address") else null
+                val parkedAt = parkObj.optLong("timestampMs", 0L).takeIf { it > 0L }
                 parkingManager.saveLocation(
                     lat = parkObj.optDouble("lat", 0.0),
                     lng = parkObj.optDouble("lng", 0.0),
-                    customAddress = addr
+                    customAddress = addr,
+                    timestampMs = parkedAt
                 )
             }
 

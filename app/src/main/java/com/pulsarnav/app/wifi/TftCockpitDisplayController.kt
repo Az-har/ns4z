@@ -64,7 +64,9 @@ class TftCockpitDisplayController(
     companion object {
         private const val TAG = "TftCockpitDisplay"
         private const val REDRAW_INTERVAL_MS = 65L
-        private const val STATIC_KEEPALIVE_INTERVAL_MS = 600L
+        private const val HUD_REDRAW_INTERVAL_MS = 500L
+        private const val STATIC_KEEPALIVE_INTERVAL_MS = 1200L
+        private const val MIN_EVENT_REFRESH_GAP_MS = 55L
 
         // Unified 800x480 interactive hitboxes placed strictly inside NS400Z unobstructed safe zones
         const val FOOTER_THEME_LEFT = TftWifiProtocol.NS400Z_POCKET_LEFT
@@ -152,6 +154,14 @@ class TftCockpitDisplayController(
     @Volatile
     private var running = false
     @Volatile
+    private var streamingOutputActive = true
+    @Volatile
+    private var lastHeadlessRenderMs = 0L
+    @Volatile
+    private var jpegBackoffFrames = 0
+    @Volatile
+    private var jpegBackoffQuality = TftWifiProtocol.UDP_MIN_JPEG_QUALITY
+    @Volatile
     private var currentQuality = TftWifiProtocol.UDP_DEFAULT_JPEG_QUALITY
     @Volatile
     private var lastCaptureTimestampMs = 0L
@@ -177,6 +187,8 @@ class TftCockpitDisplayController(
         val sensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT) ?: return
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+                if (pm != null && !pm.isInteractive) return
                 val lux = event?.values?.getOrNull(0) ?: return
                 if (lux >= 10000f && !daylightHighContrast) {
                     daylightHighContrast = true
@@ -205,21 +217,39 @@ class TftCockpitDisplayController(
     }
 
     private val immediateRefreshRunnable = Runnable {
+        if (!running || activeSource == TftMirrorSource.LIVE_SCREEN_CAST || !streamingOutputActive) return@Runnable
         renderAndEmitHeadlessFrame()
+        lastHeadlessRenderMs = SystemClock.elapsedRealtime()
     }
 
     private val headlessTickRunnable = object : Runnable {
         override fun run() {
             if (!running || activeSource == TftMirrorSource.LIVE_SCREEN_CAST) return
-            renderAndEmitHeadlessFrame()
-            val gpsSpeed = try {
-                RideTracker.getInstance(context).getLiveRideSnapshot().currentSpeedKmh
-            } catch (_: Exception) {
-                0f
+            if (!streamingOutputActive) {
+                workerHandler?.postDelayed(this, STATIC_KEEPALIVE_INTERVAL_MS)
+                return
             }
+            val now = SystemClock.elapsedRealtime()
+            val gpsSpeed = mapEngine.uiState.value.speedKmh
             val isStationary = clusterStationary && (gpsSpeed < 4.0f)
-            val delayMs = if (isStationary) STATIC_KEEPALIVE_INTERVAL_MS else REDRAW_INTERVAL_MS
+            val delayMs = when {
+                isStationary -> STATIC_KEEPALIVE_INTERVAL_MS
+                activeSource == TftMirrorSource.COCKPIT_HUD -> HUD_REDRAW_INTERVAL_MS
+                else -> REDRAW_INTERVAL_MS
+            }
+            if ((now - lastHeadlessRenderMs) >= (MIN_EVENT_REFRESH_GAP_MS / 2)) {
+                renderAndEmitHeadlessFrame()
+                lastHeadlessRenderMs = now
+            }
             workerHandler?.postDelayed(this, delayMs)
+        }
+    }
+
+    fun setStreamingOutputActive(active: Boolean) {
+        val prev = streamingOutputActive
+        streamingOutputActive = active
+        if (active && !prev) {
+            refreshFrameNow()
         }
     }
 
@@ -401,10 +431,23 @@ class TftCockpitDisplayController(
     }
 
     fun refreshFrameNow() {
-        if (!running || activeSource == TftMirrorSource.LIVE_SCREEN_CAST) return
+        if (!running || activeSource == TftMirrorSource.LIVE_SCREEN_CAST || !streamingOutputActive) return
         val handler = workerHandler ?: return
+        val sinceLast = SystemClock.elapsedRealtime() - lastHeadlessRenderMs
+        val waitMs = if (sinceLast >= MIN_EVENT_REFRESH_GAP_MS) 0L else (MIN_EVENT_REFRESH_GAP_MS - sinceLast)
         handler.removeCallbacks(immediateRefreshRunnable)
-        handler.post(immediateRefreshRunnable)
+        handler.removeCallbacks(headlessTickRunnable)
+        if (waitMs == 0L) {
+            handler.post(immediateRefreshRunnable)
+        } else {
+            handler.postDelayed(immediateRefreshRunnable, waitMs)
+        }
+        val nextDelay = when {
+            clusterStationary && mapEngine.uiState.value.speedKmh < 4.0f -> STATIC_KEEPALIVE_INTERVAL_MS
+            activeSource == TftMirrorSource.COCKPIT_HUD -> HUD_REDRAW_INTERVAL_MS
+            else -> REDRAW_INTERVAL_MS
+        }
+        handler.postDelayed(headlessTickRunnable, waitMs + nextDelay)
     }
 
     fun onClusterTouch(touchType: Int, x: Int, y: Int) {
@@ -577,7 +620,7 @@ class TftCockpitDisplayController(
                         }
                     rawBmp.copyPixelsFromBuffer(buffer)
                     srcBitmapForTransform = rawBmp
-                } else {
+                } else if (rowPadding % pixelStride == 0) {
                     val paddedW = srcW + (rowPadding / pixelStride)
                     val padded = castPaddedBitmap?.takeIf {
                         !it.isRecycled && it.width == paddedW && it.height == srcH
@@ -587,6 +630,8 @@ class TftCockpitDisplayController(
                     }
                     padded.copyPixelsFromBuffer(buffer)
                     srcBitmapForTransform = padded
+                } else {
+                    return
                 }
 
                 val boundsNeedRefresh = cachedBoundsRect == null ||
@@ -650,7 +695,12 @@ class TftCockpitDisplayController(
     }
 
     private fun encodeAdaptiveJpeg(bitmap: Bitmap): ByteArray? {
-        var q = currentQuality.coerceIn(TftWifiProtocol.UDP_MIN_JPEG_QUALITY, 100)
+        var q = if (jpegBackoffFrames > 0) {
+            jpegBackoffFrames--
+            jpegBackoffQuality.coerceIn(16, currentQuality.coerceIn(TftWifiProtocol.UDP_MIN_JPEG_QUALITY, 100))
+        } else {
+            currentQuality.coerceIn(TftWifiProtocol.UDP_MIN_JPEG_QUALITY, 100)
+        }
         var size = compressJpegSize(bitmap, q)
 
         var attempts = 0
@@ -667,15 +717,21 @@ class TftCockpitDisplayController(
         if (size >= TftWifiProtocol.UDP_MAX_JPEG_BYTES) {
             val emergencyQ = TftUdpFrameEncoder.computeRetryQuality(q, size)
                 .coerceIn(16, TftWifiProtocol.UDP_MIN_JPEG_QUALITY)
+            var usedQ = emergencyQ
             size = compressJpegSize(bitmap, emergencyQ)
             if (size >= TftWifiProtocol.UDP_MAX_JPEG_BYTES && emergencyQ > 16) {
+                usedQ = 16
                 size = compressJpegSize(bitmap, 16)
             }
             if (size >= TftWifiProtocol.UDP_MAX_JPEG_BYTES) {
                 currentQuality = TftWifiProtocol.UDP_MIN_JPEG_QUALITY
+                jpegBackoffQuality = 16
+                jpegBackoffFrames = 6
                 return null
             }
             currentQuality = TftWifiProtocol.UDP_MIN_JPEG_QUALITY
+            jpegBackoffQuality = usedQ
+            jpegBackoffFrames = 6
             val target = frameBufferPool[poolIndex]
             poolIndex = (poolIndex + 1) and 3
             System.arraycopy(jpegBuffer.rawBuffer, 0, target, 0, size)
@@ -683,6 +739,10 @@ class TftCockpitDisplayController(
         }
 
         currentQuality = TftUdpFrameEncoder.selectNextQuality(q, size)
+        if (attempts > 0) {
+            jpegBackoffQuality = q
+            jpegBackoffFrames = 4
+        }
         val target = frameBufferPool[poolIndex]
         poolIndex = (poolIndex + 1) and 3
         System.arraycopy(jpegBuffer.rawBuffer, 0, target, 0, size)

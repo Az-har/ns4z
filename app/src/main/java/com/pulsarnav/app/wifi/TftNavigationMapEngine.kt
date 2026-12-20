@@ -492,14 +492,17 @@ object TftMapMathAndParser {
         }
         val total = cum.last()
         val clamped = cumMeters.coerceIn(0.0, total)
-        var segIdx = 0
-        for (i in 0 until cum.lastIndex) {
-            if (cum[i + 1] >= clamped) {
-                segIdx = i
-                break
+        var lo = 0
+        var hi = cum.lastIndex - 1
+        while (lo < hi) {
+            val mid = (lo + hi) ushr 1
+            if (cum[mid + 1] < clamped) {
+                lo = mid + 1
+            } else {
+                hi = mid
             }
-            segIdx = i
         }
+        val segIdx = lo
         val aCum = cum[segIdx]
         val bCum = cum[segIdx + 1]
         val segLen = (bCum - aCum).coerceAtLeast(1e-6)
@@ -1477,13 +1480,17 @@ class OsmTileCache(private val context: Context) {
         val retryAfterElapsedMs: Long
     )
 
-    private val ramCache = object : LruCache<String, Bitmap>(48) {}
+    private val ramCache = object : LruCache<String, Bitmap>(72) {}
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
     private val failedTiles = ConcurrentHashMap<String, TileFailure>()
+    private val diskExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "OsmTileDiskThread").apply { isDaemon = true }
+    }
     private val fetchExecutor = Executors.newFixedThreadPool(3) { r ->
         Thread(r, "OsmTileFetchThread").apply { isDaemon = true }
     }
     private val diskDir = File(context.cacheDir, "osm_tiles_v2").apply { mkdirs() }
+    private val approxDiskBytes = java.util.concurrent.atomic.AtomicLong(-1L)
     private val lastPruneMs = java.util.concurrent.atomic.AtomicLong(0L)
     private val diskPruneLock = Any()
     private val decodeOptionsThreadLocal = object : ThreadLocal<BitmapFactory.Options>() {
@@ -1512,64 +1519,127 @@ class OsmTileCache(private val context: Context) {
         }
 
         if (inFlight.add(key)) {
-            fetchExecutor.execute {
-                try {
-                    val file = File(diskDir, "$key.png")
-                    val decodeOpts = decodeOptionsThreadLocal.get() ?: BitmapFactory.Options().apply {
-                        inPreferredConfig = Bitmap.Config.RGB_565
-                    }
-                    val decoded = if (file.exists() && file.length() > 100L) {
-                        BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
-                    } else {
-                        val fetched = CellularNetworkHttp.getBytes(
-                            context = context,
-                            url = "https://tile.openstreetmap.org/$zoom/$wrappedX/$tileY.png",
-                            connectTimeoutMs = 3500,
-                            readTimeoutMs = 4500,
-                            maxBytes = 512 * 1024
-                        ) ?: CellularNetworkHttp.getBytes(
-                            context = context,
-                            url = "https://a.tile.openstreetmap.fr/hot/$zoom/$wrappedX/$tileY.png",
-                            connectTimeoutMs = 3500,
-                            readTimeoutMs = 4500,
-                            maxBytes = 512 * 1024
-                        )
-                        if (fetched != null && fetched.size > 100) {
-                            failedTiles.remove(key)
-                            writeTileAtomically(file, fetched)
-                            pruneDiskCacheIfNeeded()
-                            BitmapFactory.decodeByteArray(fetched, 0, fetched.size, decodeOpts)
+            val file = File(diskDir, "$key.png")
+            val hasCachedFile = file.exists() && file.length() > 100L
+            val finishLoad: (Bitmap?) -> Unit = { decoded ->
+                if (decoded != null) {
+                    failedTiles.remove(key)
+                    ramCache.put(key, decoded)
+                    onTileLoaded()
+                }
+            }
+            if (hasCachedFile) {
+                diskExecutor.execute {
+                    var needsFetch = false
+                    try {
+                        val decodeOpts = decodeOptionsThreadLocal.get() ?: BitmapFactory.Options().apply {
+                            inPreferredConfig = Bitmap.Config.RGB_565
+                        }
+                        val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts)
+                        if (decoded != null) {
+                            finishLoad(decoded)
                         } else {
-                            val nextAttempts = (failedTiles[key]?.attempts ?: 0) + 1
-                            val backoffMs = (5_000L shl (nextAttempts - 1).coerceAtMost(4)).coerceAtMost(60_000L)
-                            failedTiles[key] = TileFailure(
-                                attempts = nextAttempts,
-                                retryAfterElapsedMs = SystemClock.elapsedRealtime() + backoffMs
-                            )
-                            null
+                            // Remove corrupt cache file and fall through to network fetch.
+                            val removedLen = file.length()
+                            if (file.delete() && approxDiskBytes.get() >= 0L) {
+                                approxDiskBytes.addAndGet(-removedLen)
+                            }
+                            needsFetch = true
+                        }
+                    } catch (_: Exception) {
+                        needsFetch = true
+                    } finally {
+                        if (!needsFetch) {
+                            inFlight.remove(key)
                         }
                     }
-
-                    if (decoded != null) {
-                        failedTiles.remove(key)
-                        ramCache.put(key, decoded)
-                        onTileLoaded()
+                    if (needsFetch) {
+                        fetchExecutor.execute {
+                            try {
+                                finishLoad(fetchAndCacheTile(key, zoom, wrappedX, tileY, file))
+                            } catch (_: Exception) {
+                            } finally {
+                                inFlight.remove(key)
+                            }
+                        }
                     }
-                } catch (_: Exception) {
-                } finally {
-                    inFlight.remove(key)
+                }
+            } else {
+                fetchExecutor.execute {
+                    try {
+                        finishLoad(fetchAndCacheTile(key, zoom, wrappedX, tileY, file))
+                    } catch (_: Exception) {
+                    } finally {
+                        inFlight.remove(key)
+                    }
                 }
             }
         }
         return null
     }
 
+    private fun fetchAndCacheTile(
+        key: String,
+        zoom: Int,
+        wrappedX: Int,
+        tileY: Int,
+        file: File
+    ): Bitmap? {
+        val decodeOpts = decodeOptionsThreadLocal.get() ?: BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.RGB_565
+        }
+        val fetched = CellularNetworkHttp.getBytes(
+            context = context,
+            url = "https://tile.openstreetmap.org/$zoom/$wrappedX/$tileY.png",
+            connectTimeoutMs = 3500,
+            readTimeoutMs = 4500,
+            maxBytes = 512 * 1024
+        ) ?: CellularNetworkHttp.getBytes(
+            context = context,
+            url = "https://a.tile.openstreetmap.fr/hot/$zoom/$wrappedX/$tileY.png",
+            connectTimeoutMs = 3500,
+            readTimeoutMs = 4500,
+            maxBytes = 512 * 1024
+        )
+        val decoded = if (fetched != null && fetched.size > 100) {
+            BitmapFactory.decodeByteArray(fetched, 0, fetched.size, decodeOpts)
+        } else {
+            null
+        }
+        if (decoded != null && fetched != null) {
+            failedTiles.remove(key)
+            writeTileAtomically(file, fetched)
+            pruneDiskCacheIfNeeded()
+            return decoded
+        }
+        val nextAttempts = (failedTiles[key]?.attempts ?: 0) + 1
+        val backoffMs = if (nextAttempts >= 4) {
+            5 * 60_000L
+        } else {
+            (5_000L shl (nextAttempts - 1).coerceAtMost(3)).coerceAtMost(60_000L)
+        }
+        if (failedTiles.size >= 400 && !failedTiles.containsKey(key)) {
+            failedTiles.clear()
+        }
+        failedTiles[key] = TileFailure(
+            attempts = nextAttempts,
+            retryAfterElapsedMs = SystemClock.elapsedRealtime() + backoffMs
+        )
+        return null
+    }
+
     private fun writeTileAtomically(target: File, data: ByteArray) {
         val tmp = File(diskDir, "${target.name}.tmp.${Thread.currentThread().id}")
         try {
+            val prevLen = if (target.exists()) target.length() else 0L
             tmp.writeBytes(data)
             if (target.exists()) target.delete()
-            if (!tmp.renameTo(target)) {
+            if (tmp.renameTo(target)) {
+                val cur = approxDiskBytes.get()
+                if (cur >= 0L) {
+                    approxDiskBytes.addAndGet((data.size - prevLen).coerceAtLeast(-cur))
+                }
+            } else {
                 tmp.delete()
             }
         } catch (_: Exception) {
@@ -1581,6 +1651,8 @@ class OsmTileCache(private val context: Context) {
     }
 
     private fun pruneDiskCacheIfNeeded() {
+        val estimated = approxDiskBytes.get()
+        if (estimated in 0L..(14L * 1024L * 1024L)) return
         val prev = lastPruneMs.get()
         val now = SystemClock.elapsedRealtime()
         if (now - prev < 30_000L || !lastPruneMs.compareAndSet(prev, now)) return
@@ -1588,13 +1660,17 @@ class OsmTileCache(private val context: Context) {
             try {
                 val files = diskDir.listFiles() ?: return
                 var totalBytes = files.sumOf { it.length() }
-                if (totalBytes <= 14L * 1024L * 1024L) return
+                if (totalBytes <= 14L * 1024L * 1024L) {
+                    approxDiskBytes.set(totalBytes)
+                    return
+                }
                 val sorted = files.sortedBy { it.lastModified() }
                 for (f in sorted) {
                     if (totalBytes <= 10L * 1024L * 1024L) break
                     val len = f.length()
                     if (f.delete()) totalBytes -= len
                 }
+                approxDiskBytes.set(totalBytes.coerceAtLeast(0L))
             } catch (_: Exception) {
             }
         }
@@ -1651,6 +1727,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         @Volatile
         private var instance: TftNavigationMapEngine? = null
 
+        fun getExistingInstance(): TftNavigationMapEngine? = instance
+
         fun getInstance(context: Context): TftNavigationMapEngine {
             return instance ?: synchronized(this) {
                 instance ?: TftNavigationMapEngine(context.applicationContext).also { instance = it }
@@ -1689,8 +1767,11 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     @Volatile
     private var activeRerouteJob: Job? = null
     @Volatile
-    private var offRouteStrikeCount = 0
+    private var startRouteJob: Job? = null
+    private val routeRequestSeq = java.util.concurrent.atomic.AtomicLong(0L)
     @Volatile
+    private var offRouteStrikeCount = 0
+    private val nominatimLock = Any()
     private var lastNominatimCallMs = 0L
     @Volatile
     private var ownsBleTbtStream = false
@@ -1826,8 +1907,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
 
     @SuppressLint("MissingPermission")
     fun startLocationTracking() {
-        seedFromLastKnownLocation()
         if (gpsListening) return
+        seedFromLastKnownLocation()
         val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
         if (!hasFine && !hasCoarse) {
@@ -1855,14 +1936,18 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 }
             }
             if (netEnabled) {
+                val netIntervalMs = if (gpsEnabled) 10_000L else 2_500L
+                val netMinDistM = if (gpsEnabled) 25f else 10f
                 runCatching {
-                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 2500L, 10f, locationListener, looper)
+                    lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, netIntervalMs, netMinDistM, locationListener, looper)
                     registeredCount++
                 }
             }
             if (fusedEnabled) {
+                val fusedIntervalMs = if (gpsEnabled) 5_000L else 1_500L
+                val fusedMinDistM = if (gpsEnabled) 15f else 4f
                 runCatching {
-                    lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1500L, 4f, locationListener, looper)
+                    lm.requestLocationUpdates(LocationManager.FUSED_PROVIDER, fusedIntervalMs, fusedMinDistM, locationListener, looper)
                     registeredCount++
                 }
             }
@@ -2140,7 +2225,14 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 }
             }
         }
-        onMapInvalidated?.invoke()
+        val movedMeters = if (prevSnapshot.hasGpsFix) {
+            TftMapMathAndParser.haversineMeters(prevSnapshot.lat, prevSnapshot.lng, loc.latitude, loc.longitude)
+        } else {
+            Double.MAX_VALUE
+        }
+        if (isSeeded || route != null || pending != null || speedKmh >= 3.5f || movedMeters >= 5.0 || prevSnapshot.speedKmh >= 3.5f) {
+            onMapInvalidated?.invoke()
+        }
     }
 
     fun triggerManualReroute() {
@@ -2225,6 +2317,9 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     }
 
     fun clearActiveRoute() {
+        routeRequestSeq.incrementAndGet()
+        startRouteJob?.cancel()
+        startRouteJob = null
         arrivalClearJob?.cancel()
         arrivalClearJob = null
         activeRerouteJob?.cancel()
@@ -2275,6 +2370,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             return
         }
         val cleanLabel = label.trim().ifBlank { String.format(Locale.US, "%.4f, %.4f", lat, lng) }.take(48)
+        val reqSeq = routeRequestSeq.incrementAndGet()
+        startRouteJob?.cancel()
         arrivalClearJob?.cancel()
         arrivalClearJob = null
         pendingRouteTarget = null
@@ -2287,8 +2384,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             )
         }
         onMapInvalidated?.invoke()
-        scope.launch {
-            launchRouteToResolvedCoordinates(lat, lng, cleanLabel, onResult)
+        startRouteJob = scope.launch {
+            launchRouteToResolvedCoordinates(lat, lng, cleanLabel, reqSeq, onResult)
         }
     }
 
@@ -2461,15 +2558,21 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             collected.addAll(TftMapMathAndParser.parsePhotonSearchResults(raw, originLat, originLng, limit.coerceAtLeast(8)))
         }
 
-        val now = SystemClock.elapsedRealtime()
-        if (collected.size < 3 || now - lastNominatimCallMs >= 1000L) {
-            val waitMs = (lastNominatimCallMs + 1000L - now).coerceIn(0L, 1000L)
+        if (collected.size < 3) {
+            val waitMs = synchronized(nominatimLock) {
+                val now = SystemClock.elapsedRealtime()
+                val nextAllowed = lastNominatimCallMs + 1000L
+                val delay = (nextAllowed - now).coerceIn(0L, 1000L)
+                lastNominatimCallMs = maxOf(now, nextAllowed)
+                delay
+            }
             if (waitMs > 0L && collected.isEmpty()) {
                 try { Thread.sleep(waitMs) } catch (_: InterruptedException) {}
             }
-            lastNominatimCallMs = SystemClock.elapsedRealtime()
-            val country = Locale.getDefault().country.lowercase(Locale.ROOT).takeIf { it.length == 2 }
-            val ccParam = if (country != null) "&countrycodes=$country" else ""
+            val ccParam = if (!hasOrigin) {
+                val country = Locale.getDefault().country.lowercase(Locale.ROOT).takeIf { it.length == 2 }
+                if (country != null) "&countrycodes=$country" else ""
+            } else ""
             val vbParam = if (hasOrigin) {
                 String.format(
                     Locale.US,
@@ -2562,6 +2665,8 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             onResult?.invoke(false, "Could not parse destination")
             return
         }
+        val reqSeq = routeRequestSeq.incrementAndGet()
+        startRouteJob?.cancel()
         arrivalClearJob?.cancel()
         arrivalClearJob = null
         pendingRouteTarget = null
@@ -2575,12 +2680,13 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         }
         onMapInvalidated?.invoke()
 
-        scope.launch {
+        startRouteJob = scope.launch {
             try {
                 var target = initial
                 val shortUrl = target.urlToResolve
                 if (!shortUrl.isNullOrBlank()) {
                     val resolvedUrl = CellularNetworkHttp.resolveFinalUrl(context, shortUrl)
+                    if (reqSeq != routeRequestSeq.get()) return@launch
                     val parsedResolved = TftMapMathAndParser.parseGoogleMapsUrl(resolvedUrl)
                     if (parsedResolved != null) {
                         target = if (target.label != "Shared Pin" && parsedResolved.label == "Destination") {
@@ -2597,6 +2703,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 val targetQuery = target.query
                 if ((destLat == null || destLng == null) && !targetQuery.isNullOrBlank()) {
                     val geo = geocodeQuery(targetQuery)
+                    if (reqSeq != routeRequestSeq.get()) return@launch
                     if (geo != null) {
                         destLat = geo.first
                         destLng = geo.second
@@ -2605,6 +2712,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 }
 
                 if (destLat == null || destLng == null || !NavigationIntentLauncher.hasValidCoordinates(destLat, destLng)) {
+                    if (reqSeq != routeRequestSeq.get()) return@launch
                     _uiState.update {
                         it.copy(
                             isLoadingRoute = false,
@@ -2616,8 +2724,11 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                     return@launch
                 }
 
-                launchRouteToResolvedCoordinates(destLat, destLng, destLabel, onResult)
+                launchRouteToResolvedCoordinates(destLat, destLng, destLabel, reqSeq, onResult)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
+                if (reqSeq != routeRequestSeq.get()) return@launch
                 Log.w(TAG, "Route resolution failed: ${e.message}")
                 _uiState.update {
                     it.copy(
@@ -2635,8 +2746,10 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         destLat: Double,
         destLng: Double,
         destLabel: String,
+        reqSeq: Long,
         onResult: ((Boolean, String) -> Unit)?
     ) {
+        if (reqSeq != routeRequestSeq.get()) return
         try {
             appSettings.navV2RecentDestsJson = TftMapMathAndParser.appendRecentDest(
                 appSettings.navV2RecentDestsJson,
@@ -2647,6 +2760,7 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
 
         val originCoords = getOriginCoordinatesFallback()
         if (originCoords == null) {
+            if (reqSeq != routeRequestSeq.get()) return
             pendingRouteTarget = PendingRouteTarget(GeoPoint(destLat, destLng), destLabel)
             _uiState.update {
                 it.copy(
@@ -2667,8 +2781,10 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         val snap = startRouteWithResult(
             origin = GeoPoint(originCoords.first, originCoords.second),
             dest = GeoPoint(destLat, destLng),
-            label = destLabel
+            label = destLabel,
+            reqSeq = reqSeq
         )
+        if (reqSeq != routeRequestSeq.get()) return
         if (snap != null) {
             onResult?.invoke(true, "TFT Map Route started: $destLabel (${TftMapMathAndParser.formatDistanceMeters(snap.remainingTotalMeters)})")
         } else {
@@ -2686,9 +2802,11 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     private fun startRouteWithResult(
         origin: GeoPoint,
         dest: GeoPoint,
-        label: String
+        label: String,
+        reqSeq: Long? = null
     ): RouteProgressSnapshot? {
-        val route = computeOsrmRoute(origin, dest, label) ?: return null
+        val route = computeOsrmRoute(origin, dest, label, reqSeq) ?: return null
+        if (reqSeq != null && reqSeq != routeRequestSeq.get()) return null
         val snap = TftMapMathAndParser.computeRouteProgress(route, origin.lat, origin.lng, 0f)
         lastRouteSnapshot = snap
         offRouteStrikeCount = 0
@@ -2710,15 +2828,22 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         return snap
     }
 
-    private fun computeOsrmRoute(origin: GeoPoint, dest: GeoPoint, label: String): ActiveRoutePlan? {
+    private fun computeOsrmRoute(
+        origin: GeoPoint,
+        dest: GeoPoint,
+        label: String,
+        reqSeq: Long? = null
+    ): ActiveRoutePlan? {
         val preferHighways = appSettings.routePreferHighways
         val lockedHeading = if (hasHeadingLock && _uiState.value.speedKmh >= 6.0f) {
             ((lastGpsFixBearingDeg % 360f) + 360f) % 360f
         } else {
             null
         }
+        fun isCancelled(): Boolean = reqSeq != null && reqSeq != routeRequestSeq.get()
 
-        fun applyRoute(route: ActiveRoutePlan, sourceTag: String): ActiveRoutePlan {
+        fun applyRoute(route: ActiveRoutePlan, sourceTag: String): ActiveRoutePlan? {
+            if (isCancelled()) return null
             arrivalClearJob?.cancel()
             arrivalClearJob = null
             activeRoutePlan = route
@@ -2753,7 +2878,9 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
                 listOf(TftMapMathAndParser.buildValhallaHighwayRouteUrl(origin, dest, null))
             }
             for (vUrl in valhallaUrls) {
+                if (isCancelled()) return null
                 val raw = CellularNetworkHttp.getText(context, vUrl, connectTimeoutMs = 4500, readTimeoutMs = 6500)
+                if (isCancelled()) return null
                 if (raw != null) {
                     val route = TftMapMathAndParser.parseOsrmRouteResponse(raw, label, origin, dest, preferHighways = true)
                     if (route != null) {
@@ -2777,12 +2904,14 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         val paramVariants = if (bearingParam.isNotEmpty()) listOf("$altParam$bearingParam", altParam) else listOf(altParam)
         for (server in servers) {
             for (extraParams in paramVariants) {
+                if (isCancelled()) return null
                 val url = String.format(
                     Locale.US,
                     "$server/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=polyline6&steps=true%s",
                     origin.lng, origin.lat, dest.lng, dest.lat, extraParams
                 )
                 val raw = CellularNetworkHttp.getText(context, url, connectTimeoutMs = 4500, readTimeoutMs = 6000)
+                if (isCancelled()) return null
                 if (raw != null) {
                     val route = TftMapMathAndParser.parseOsrmRouteResponse(raw, label, origin, dest, preferHighways = preferHighways)
                     if (route != null) {
@@ -3021,17 +3150,43 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             canvas.rotate(-bearingDeg)
         }
 
-        // When rotated, cover bounding radius diagonal so corners never show un-tiled holes.
-        // When North-up (no rotation), use tight bounds saving ~40% off-screen tile fetches.
-        val halfDiag = if (rotateMapByHeading) {
-            sqrt((w * w + h * h).toDouble()).toFloat() * 0.65f
+        // Compute tight inverse-rotated 4-corner frustum bounds around (anchorX, anchorY)
+        // so all viewport corners are covered without fetching off-screen square corners.
+        val padPx = 16.0
+        val minLx: Double
+        val maxLx: Double
+        val minLy: Double
+        val maxLy: Double
+        if (rotateMapByHeading && bearingDeg != 0f) {
+            val rad = Math.toRadians(bearingDeg.toDouble())
+            val cosR = cos(rad)
+            val sinR = sin(rad)
+            val rLeft = -anchorX.toDouble()
+            val rRight = (w - anchorX).toDouble()
+            val rTop = -anchorY.toDouble()
+            val rBottom = (h - anchorY).toDouble()
+            val c1x = rLeft * cosR - rTop * sinR
+            val c1y = rLeft * sinR + rTop * cosR
+            val c2x = rRight * cosR - rTop * sinR
+            val c2y = rRight * sinR + rTop * cosR
+            val c3x = rLeft * cosR - rBottom * sinR
+            val c3y = rLeft * sinR + rBottom * cosR
+            val c4x = rRight * cosR - rBottom * sinR
+            val c4y = rRight * sinR + rBottom * cosR
+            minLx = minOf(c1x, c2x, c3x, c4x) - padPx
+            maxLx = maxOf(c1x, c2x, c3x, c4x) + padPx
+            minLy = minOf(c1y, c2y, c3y, c4y) - padPx
+            maxLy = maxOf(c1y, c2y, c3y, c4y) + padPx
         } else {
-            max(w, h) * 0.55f
+            minLx = -anchorX.toDouble() - padPx
+            maxLx = (w - anchorX).toDouble() + padPx
+            minLy = -anchorY.toDouble() - padPx
+            maxLy = (h - anchorY).toDouble() + padPx
         }
-        val minWx = centerWx - halfDiag
-        val maxWx = centerWx + halfDiag
-        val minWy = centerWy - halfDiag
-        val maxWy = centerWy + halfDiag
+        val minWx = centerWx + minLx
+        val maxWx = centerWx + maxLx
+        val minWy = centerWy + minLy
+        val maxWy = centerWy + maxLy
 
         val minTx = floor(minWx / 256.0).toInt()
         val maxTx = floor(maxWx / 256.0).toInt()
@@ -3054,50 +3209,67 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         }
         if (anyTileMissing) {
             gridPaint.color = if (darkMode) COLOR_GRID_DARK else COLOR_GRID_LIGHT
+            val minLxF = minLx.toFloat()
+            val maxLxF = maxLx.toFloat()
+            val minLyF = minLy.toFloat()
+            val maxLyF = maxLy.toFloat()
             var gx = floor(minWx / 64.0) * 64.0
             while (gx <= maxWx) {
                 val sx = (gx - centerWx).toFloat()
-                canvas.drawLine(sx, -halfDiag, sx, halfDiag, gridPaint)
+                canvas.drawLine(sx, minLyF, sx, maxLyF, gridPaint)
                 gx += 64.0
             }
             var gy = floor(minWy / 64.0) * 64.0
             while (gy <= maxWy) {
                 val sy = (gy - centerWy).toFloat()
-                canvas.drawLine(-halfDiag, sy, halfDiag, sy, gridPaint)
+                canvas.drawLine(minLxF, sy, maxLxF, sy, gridPaint)
                 gy += 64.0
             }
         }
 
-        // Draw remaining OSRM route polyline from projected cut forward (crossed blue trail is trimmed behind rider).
+        // Draw remaining OSRM route polyline from projected cut forward (crossed blue trail is trimmed behind rider),
+        // culling segments whose bounding boxes lie completely outside the padded viewport.
         val route = activeRoutePlan
         if (route != null && route.normMercatorX.size >= 2) {
             routePath.reset()
             val normX = route.normMercatorX
             val normY = route.normMercatorY
+            val cullMinX = (minLx - 32.0).toFloat()
+            val cullMaxX = (maxLx + 32.0).toFloat()
+            val cullMinY = (minLy - 32.0).toFloat()
+            val cullMaxY = (maxLy + 32.0).toFloat()
             val cut = lastRouteSnapshot?.takeIf { !it.arrived }?.let { snap ->
                 TftMapMathAndParser.computeRouteCut(route, snap.matchedCumMeters)
             }
+            var prevX: Float
+            var prevY: Float
+            val startIdx: Int
             if (cut != null) {
-                routePath.moveTo(
-                    (cut.normX * worldScale - centerWx).toFloat(),
-                    (cut.normY * worldScale - centerWy).toFloat()
-                )
-                for (i in cut.endIndex until normX.size) {
-                    routePath.lineTo(
-                        (normX[i] * worldScale - centerWx).toFloat(),
-                        (normY[i] * worldScale - centerWy).toFloat()
-                    )
-                }
+                prevX = (cut.normX * worldScale - centerWx).toFloat()
+                prevY = (cut.normY * worldScale - centerWy).toFloat()
+                startIdx = cut.endIndex
             } else {
-                for (i in normX.indices) {
-                    val sx = (normX[i] * worldScale - centerWx).toFloat()
-                    val sy = (normY[i] * worldScale - centerWy).toFloat()
-                    if (i == 0) {
-                        routePath.moveTo(sx, sy)
-                    } else {
-                        routePath.lineTo(sx, sy)
+                prevX = (normX[0] * worldScale - centerWx).toFloat()
+                prevY = (normY[0] * worldScale - centerWy).toFloat()
+                startIdx = 1
+            }
+            var connected = false
+            for (i in startIdx until normX.size) {
+                val sx = (normX[i] * worldScale - centerWx).toFloat()
+                val sy = (normY[i] * worldScale - centerWy).toFloat()
+                val segVisible = maxOf(prevX, sx) >= cullMinX && minOf(prevX, sx) <= cullMaxX &&
+                    maxOf(prevY, sy) >= cullMinY && minOf(prevY, sy) <= cullMaxY
+                if (segVisible) {
+                    if (!connected) {
+                        routePath.moveTo(prevX, prevY)
                     }
+                    routePath.lineTo(sx, sy)
+                    connected = true
+                } else {
+                    connected = false
                 }
+                prevX = sx
+                prevY = sy
             }
             routeCasingPaint.color = if (darkMode) COLOR_ROUTE_CASING_NIGHT else COLOR_ROUTE_CASING_DAY
             routeFillPaint.color = if (darkMode) COLOR_ROUTE_FILL_NIGHT else COLOR_ROUTE_FILL_DAY
