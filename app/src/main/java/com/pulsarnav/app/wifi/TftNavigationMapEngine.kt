@@ -2379,6 +2379,9 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
 
     private fun pushInternalTbtIfPreferred(step: ParsedNavigationStep) {
         if (bleManager.isSimulationRunning.value) return
+        if (com.pulsarnav.app.service.GoogleTurnByTurnService.isNativeGoogleNavActive()) {
+            return
+        }
         if (appSettings.primaryNavMode == AppSettings.NAV_MODE_BLUETOOTH &&
             GoogleMapsNotificationListener.hasActiveExternalNavigation()
         ) {
@@ -2389,7 +2392,9 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
     }
 
     fun getCurrentStepForHud(): ParsedNavigationStep? {
-        return GoogleMapsNotificationListener.currentNavStep.value ?: lastRouteSnapshot?.nextStep
+        return com.pulsarnav.app.service.GoogleTurnByTurnService.activeStep.value
+            ?: GoogleMapsNotificationListener.currentNavStep.value
+            ?: lastRouteSnapshot?.nextStep
     }
 
     fun adjustZoom(delta: Int): Int {

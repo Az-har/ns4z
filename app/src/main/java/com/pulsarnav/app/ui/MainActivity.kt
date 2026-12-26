@@ -1886,6 +1886,20 @@ class MainActivity : AppCompatActivity() {
             updateQuickNavButtons()
             showFeedback("Default navigation app set to Waze")
         }
+        binding.tabSettings.rowNativeGmapsSdk.setOnClickListener {
+            provideHapticFeedback()
+            val sha1 = com.pulsarnav.app.navigation.GoogleNavAvailability.getSigningSha1(this)
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Native Google Maps SDK")
+                .setMessage(com.pulsarnav.app.navigation.GoogleNavAvailability.buildSetupMessage(this))
+                .setPositiveButton("Copy SHA-1") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("NS4Z SHA-1", sha1))
+                    showFeedback("SHA-1 copied to clipboard")
+                }
+                .setNegativeButton("Close", null)
+                .show()
+        }
     }
 
     private data class M3FormFieldSpec(
@@ -3968,6 +3982,18 @@ class MainActivity : AppCompatActivity() {
             binding.tabSettings.btnNavChooseWaze.setTextColor(currentTheme.textSecondaryColor)
             binding.tabSettings.btnNavChooseWaze.strokeColor = ColorStateList.valueOf(currentTheme.cardBorderColor)
         }
+        val nativeReady = com.pulsarnav.app.navigation.GoogleNavAvailability.isConfigured()
+        binding.tabSettings.tvNativeGmapsSdkStatus.text = if (nativeReady) {
+            "Active • Embedded Google Maps & Turn-by-Turn enabled"
+        } else {
+            "Needs MAPS_API_KEY • Tap for SHA-1 & setup"
+        }
+        binding.tabSettings.tvNativeGmapsSdkStatus.setTextColor(
+            if (nativeReady) ContextCompat.getColor(this, R.color.status_connected)
+            else currentTheme.textSecondaryColor
+        )
+        binding.tabSettings.tvNativeGmapsSdkAction.text = if (nativeReady) "Details →" else "Setup →"
+        binding.tabSettings.tvNativeGmapsSdkAction.setTextColor(currentTheme.accentColor)
     }
 
     private fun updateQuickNavButtons() {
@@ -4742,16 +4768,19 @@ class MainActivity : AppCompatActivity() {
         applyTheme(appSettings.appTheme)
     }
 
-    private fun launchNavigationTo(destination: String) {
-        if (!isNotificationAccessGranted()) {
-            showNotificationAccessDialog { proceedWithNavigationLaunch(destination) }
+    private fun launchNavigationTo(destination: String, lat: Double = 0.0, lng: Double = 0.0) {
+        val usesNativeSdk = appSettings.preferredNavApp == AppSettings.NAV_APP_GOOGLE_MAPS &&
+            NavigationIntentLauncher.hasValidCoordinates(lat, lng) &&
+            com.pulsarnav.app.navigation.GoogleNavAvailability.isConfigured()
+        if (!usesNativeSdk && !isNotificationAccessGranted()) {
+            showNotificationAccessDialog { proceedWithNavigationLaunch(destination, lat, lng) }
             return
         }
-        proceedWithNavigationLaunch(destination)
+        proceedWithNavigationLaunch(destination, lat, lng)
     }
 
-    private fun proceedWithNavigationLaunch(destination: String) {
-        if (!NavigationIntentLauncher.launchNavigation(this, destination)) {
+    private fun proceedWithNavigationLaunch(destination: String, lat: Double = 0.0, lng: Double = 0.0) {
+        if (!NavigationIntentLauncher.launchNavigation(this, destination, lat, lng)) {
             showFeedback("Could not open navigation app", isAlert = true)
         }
     }
@@ -5529,7 +5558,11 @@ class MainActivity : AppCompatActivity() {
                         return
                     } catch (_: Exception) {}
                 }
-                launchNavigationTo(if (hasCoords) String.format(Locale.US, "%.6f,%.6f", savedLat, savedLng) else label)
+                launchNavigationTo(
+                    destination = if (cleanAddr.isNotBlank()) cleanAddr else label,
+                    lat = if (hasCoords) savedLat else 0.0,
+                    lng = if (hasCoords) savedLng else 0.0
+                )
             }
             AppSettings.NAV_MODE_SCREEN_MIRROR -> {
                 val mirrorDest = if (hasCoords) String.format(Locale.US, "%.6f,%.6f", savedLat, savedLng) else label
@@ -8012,13 +8045,16 @@ class MainActivity : AppCompatActivity() {
                 launch {
                     var lastNotifDiagKey: Pair<Boolean, Boolean>? = null
                     combine(
-                        GoogleMapsNotificationListener.currentNavStep,
+                        combine(
+                            com.pulsarnav.app.service.GoogleTurnByTurnService.activeStep,
+                            GoogleMapsNotificationListener.currentNavStep
+                        ) { nativeStep, extStep -> nativeStep ?: extStep },
                         GoogleMapsNotificationListener.diagnostics,
                         TftNavigationMapEngine.getInstance(this@MainActivity).uiState
-                    ) { extStep, diag, mapUi ->
-                        Triple(extStep, diag, mapUi)
-                    }.collectLatest { (extStep, diag, mapUi) ->
-                        val step = extStep ?: TftNavigationMapEngine.getInstance(this@MainActivity).getCurrentStepForHud()
+                    ) { mergedStep, diag, mapUi ->
+                        Triple(mergedStep, diag, mapUi)
+                    }.collectLatest { (mergedStep, diag, mapUi) ->
+                        val step = mergedStep ?: TftNavigationMapEngine.getInstance(this@MainActivity).getCurrentStepForHud()
                         if (step != null) {
                             val dist = step.rawDistanceText.ifBlank { "${step.distanceMeters} m" }
                             val maneuverDesc = if (step.roundaboutExit > 0) {

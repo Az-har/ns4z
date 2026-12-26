@@ -2,6 +2,21 @@ import org.gradle.api.GradleException
 import java.io.FileInputStream
 import java.util.Properties
 
+val localProps = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) {
+        FileInputStream(file).use { load(it) }
+    }
+}
+val googleMapsApiKey: String = (
+    System.getenv("MAPS_API_KEY")?.takeIf { it.isNotBlank() }
+        ?: localProps.getProperty("MAPS_API_KEY")?.takeIf { it.isNotBlank() }
+        ?: ""
+    ).trim().replace("\r", "").replace("\n", "")
+val escapedGoogleMapsApiKey: String = googleMapsApiKey
+    .replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -15,10 +30,12 @@ android {
         applicationId = "com.pulsarnav.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 64
-        versionName = "1.4.8"
+        versionCode = 65
+        versionName = "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        manifestPlaceholders["MAPS_API_KEY"] = googleMapsApiKey
+        buildConfigField("String", "MAPS_API_KEY", "\"$escapedGoogleMapsApiKey\"")
     }
 
     signingConfigs {
@@ -108,6 +125,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true
     }
 
     kotlinOptions {
@@ -146,6 +164,12 @@ dependencies {
     // QR Code Generation & Scanning for Data Vault Migration
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+
+    // Official Google Maps Platform Navigation SDK (key-gated at runtime via MAPS_API_KEY)
+    implementation("com.google.android.libraries.navigation:navigation:6.3.1") {
+        exclude(group = "com.google.android.gms", module = "play-services-maps")
+    }
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.0.4")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

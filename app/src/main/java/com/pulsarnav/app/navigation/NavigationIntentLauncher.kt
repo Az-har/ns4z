@@ -80,12 +80,29 @@ object NavigationIntentLauncher {
             }
         }
 
+        val foregroundInteractive = !needsNewTask || isAppInteractiveInForeground(context)
+        if (settings.preferredNavApp == AppSettings.NAV_APP_GOOGLE_MAPS &&
+            hasCoords &&
+            GoogleNavAvailability.isConfigured()
+        ) {
+            val nativeIntent = com.pulsarnav.app.ui.GoogleMapsNavActivity.createIntent(
+                context = context,
+                lat = lat,
+                lng = lng,
+                label = displayLabel
+            ).apply {
+                if (needsNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (foregroundInteractive && tryStartActivityIntent(context, nativeIntent)) {
+                return true
+            }
+        }
+
         val candidateIntents = buildCandidateIntents(settings, targetString, trimmedQuery, lat, lng, hasCoords, needsNewTask)
         val resolvableIntent = candidateIntents.firstOrNull { intent ->
             intent.resolveActivity(context.packageManager) != null
         } ?: candidateIntents.firstOrNull()
 
-        val foregroundInteractive = !needsNewTask || isAppInteractiveInForeground(context)
         if (!foregroundInteractive && resolvableIntent != null) {
             // Android 10-15 Background Activity Launch (BAL) restrictions may silently suppress
             // background startActivity() calls; post a high-priority heads-up notification so

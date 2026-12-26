@@ -71,6 +71,9 @@
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
+    <!-- Strip legacy Pre-KK storage permission merged by Navigation SDK (minSdk is 26) -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove" />
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -79,6 +82,20 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.PulsarNav">
+
+        <!-- Google Maps Platform Navigation SDK key (injected from local.properties or MAPS_API_KEY env; blank when unconfigured) -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${MAPS_API_KEY}" />
+
+        <activity
+            android:name=".ui.GoogleMapsNavActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
+
+        <service
+            android:name=".service.GoogleTurnByTurnService"
+            android:exported="false" />
 
         <activity
             android:name=".ui.MainActivity"

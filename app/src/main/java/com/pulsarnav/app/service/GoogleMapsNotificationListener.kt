@@ -129,7 +129,8 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
     private val revertToNavigationRunnable = Runnable {
         _lastWhatsAppAlert.value = null
         val bleManager = BajajBleManager.getInstance(applicationContext)
-        val activeStep = _currentNavStep.value
+        val activeStep = GoogleTurnByTurnService.activeStep.value
+            ?: _currentNavStep.value
             ?: com.pulsarnav.app.wifi.TftNavigationMapEngine.getExistingInstance()?.getCurrentStepForHud()
         if (activeStep != null) {
             Log.d(TAG, "Reverting cluster display back to active navigation stream")
@@ -255,6 +256,9 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
         }
 
         val settings = com.pulsarnav.app.data.AppSettings.getInstance(applicationContext)
+        if (GoogleTurnByTurnService.isNativeGoogleNavActive()) {
+            return
+        }
         if (settings.isSkipClusterNavWhenHeadunit && sourceName == "Android Auto") {
             Log.d(TAG, "Skipping BLE cluster update because Headunit navigation mirroring is disabled in settings")
             return
@@ -454,6 +458,13 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
             activeNavPackage = null
             _currentNavStep.value = null
             _diagnostics.value = _diagnostics.value.copy(mapsActiveInShade = false)
+            if (GoogleTurnByTurnService.isNativeGoogleNavActive()) {
+                GoogleTurnByTurnService.activeStep.value?.let { step ->
+                    Log.i(TAG, "External Maps notification removed ($pkg) -> keeping native Google Maps TBT active")
+                    BajajBleManager.getInstance(applicationContext).updateNavigationStep(step)
+                }
+                return
+            }
             val mapEngine = com.pulsarnav.app.wifi.TftNavigationMapEngine.getExistingInstance()
             if (mapEngine != null && mapEngine.hasActiveTbtOwner()) {
                 mapEngine.getCurrentStepForHud()?.let { step ->

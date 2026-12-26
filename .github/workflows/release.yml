@@ -61,7 +61,13 @@ jobs:
       - name: Test, Lint & Build Release APK
         env:
           REQUIRE_PRIVATE_RELEASE_SIGNING: ${{ vars.REQUIRE_PRIVATE_SIGNING }}
-        run: ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
+          MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
+        run: |
+          if [ -z "${RELEASE_STORE_FILE:-}" ] && [ -n "${MAPS_API_KEY:-}" ]; then
+            echo "::warning::MAPS_API_KEY suppressed because release is using the public fallback keystore. Configure RELEASE_* signing secrets before distributing a key-enabled APK."
+            unset MAPS_API_KEY
+          fi
+          ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
 
       - name: Cleanup Ephemeral Keystore
         if: always()

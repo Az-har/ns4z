@@ -31,6 +31,9 @@
 -keep public class * extends android.content.BroadcastReceiver
 -keep public class * extends android.content.ContentProvider
 
+# Preserve Google TurnByTurn SDK bundle/model classes used by GoogleTurnByTurnService
+-keep class com.google.android.libraries.mapsplatform.turnbyturn.** { *; }
+
 # Optional desktop AWT classes referenced in some ZXing helpers
 -dontwarn java.awt.**
 -dontwarn javax.imageio.**
