@@ -104,6 +104,7 @@ class TftCockpitDisplayController(
     }
 
     private val displayManager = context.getSystemService(Context.DISPLAY_SERVICE) as DisplayManager
+    private val powerManager = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
     private val appSettings = AppSettings.getInstance(context)
     private val mapEngine = TftNavigationMapEngine.getInstance(context)
     private val hudRenderer = CockpitHudCanvasRenderer(context)
@@ -188,8 +189,7 @@ class TftCockpitDisplayController(
         val sensor = sm.getDefaultSensor(Sensor.TYPE_LIGHT) ?: return
         val listener = object : SensorEventListener {
             override fun onSensorChanged(event: SensorEvent?) {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-                if (pm != null && !pm.isInteractive) return
+                if (powerManager != null && !powerManager.isInteractive) return
                 val lux = event?.values?.getOrNull(0) ?: return
                 if (lux >= 10000f && !daylightHighContrast) {
                     daylightHighContrast = true

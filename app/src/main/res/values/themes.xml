@@ -26,15 +26,32 @@
         <item name="bottomSheetDialogTheme">@style/ObsidianBottomSheetDialog</item>
     </style>
 
+    <style name="Theme.PulsarNav.Navigation" parent="Theme.PulsarNav">
+        <item name="android:windowAnimationStyle">@style/PulsarNavActivityAnimation</item>
+    </style>
+
+    <style name="PulsarNavActivityAnimation" parent="@android:style/Animation.Activity">
+        <item name="android:activityOpenEnterAnimation">@anim/screen_enter</item>
+        <item name="android:activityOpenExitAnimation">@anim/screen_exit</item>
+        <item name="android:activityCloseEnterAnimation">@anim/screen_pop_enter</item>
+        <item name="android:activityCloseExitAnimation">@anim/screen_pop_exit</item>
+    </style>
+
     <style name="ObsidianAlertDialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
         <item name="colorSurface">@color/surface_card</item>
         <item name="colorOnSurface">@color/text_primary</item>
         <item name="android:textColorPrimary">@color/text_primary</item>
         <item name="android:textColorSecondary">@color/text_secondary</item>
         <item name="dialogCornerRadius">24dp</item>
+        <item name="android:windowAnimationStyle">@style/ObsidianDialogAnimation</item>
         <item name="buttonBarPositiveButtonStyle">@style/ObsidianDialogButton</item>
         <item name="buttonBarNegativeButtonStyle">@style/ObsidianDialogButtonSecondary</item>
         <item name="buttonBarNeutralButtonStyle">@style/ObsidianDialogButtonSecondary</item>
+    </style>
+
+    <style name="ObsidianDialogAnimation" parent="@android:style/Animation.Dialog">
+        <item name="android:windowEnterAnimation">@anim/dialog_enter</item>
+        <item name="android:windowExitAnimation">@anim/dialog_exit</item>
     </style>
 
     <style name="ObsidianDialogButton" parent="Widget.Material3.Button.TextButton">
@@ -48,6 +65,12 @@
 
     <style name="ObsidianBottomSheetDialog" parent="ThemeOverlay.Material3.BottomSheetDialog">
         <item name="bottomSheetStyle">@style/ObsidianBottomSheetModal</item>
+        <item name="android:windowAnimationStyle">@style/ObsidianBottomSheetAnimation</item>
+    </style>
+
+    <style name="ObsidianBottomSheetAnimation" parent="@style/Animation.Design.BottomSheetDialog">
+        <item name="android:windowEnterAnimation">@anim/sheet_enter</item>
+        <item name="android:windowExitAnimation">@anim/sheet_exit</item>
     </style>
 
     <style name="ObsidianBottomSheetModal" parent="Widget.Material3.BottomSheet.Modal">

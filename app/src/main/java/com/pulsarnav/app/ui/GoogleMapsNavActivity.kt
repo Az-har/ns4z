@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.util.Log
+import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
@@ -110,10 +111,16 @@ class GoogleMapsNavActivity : AppCompatActivity() {
             }
         })
 
-        findViewById<MaterialButton>(R.id.btnNativeNavBack).setOnClickListener {
+        val btnBack = findViewById<MaterialButton>(R.id.btnNativeNavBack)
+        val btnStop = findViewById<MaterialButton>(R.id.btnNativeNavStop)
+        attachPressScale(btnBack, pressedScale = 0.94f)
+        attachPressScale(btnStop, pressedScale = 0.94f)
+        btnBack.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             stopGuidanceAndFinish()
         }
-        findViewById<MaterialButton>(R.id.btnNativeNavStop).setOnClickListener {
+        btnStop.setOnClickListener {
+            it.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
             stopGuidanceAndFinish()
         }
 
@@ -215,6 +222,7 @@ class GoogleMapsNavActivity : AppCompatActivity() {
     }
 
     private fun stopGuidanceAndFinish() {
+        if (isFinishing) return
         navigator?.let { nav ->
             try {
                 nav.stopGuidance()
@@ -261,6 +269,8 @@ class GoogleMapsNavActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        findViewById<View>(R.id.btnNativeNavBack)?.animate()?.cancel()
+        findViewById<View>(R.id.btnNativeNavStop)?.animate()?.cancel()
         if (::navView.isInitialized) navView.onDestroy()
         super.onDestroy()
     }

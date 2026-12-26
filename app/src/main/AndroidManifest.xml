@@ -91,6 +91,7 @@
         <activity
             android:name=".ui.GoogleMapsNavActivity"
             android:exported="false"
+            android:theme="@style/Theme.PulsarNav.Navigation"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize" />
 
         <service

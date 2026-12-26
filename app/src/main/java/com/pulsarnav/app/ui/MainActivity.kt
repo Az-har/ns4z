@@ -4,7 +4,10 @@ import android.app.DatePickerDialog
 import android.app.Dialog
 import android.view.WindowManager
 import android.Manifest
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
+import android.view.animation.OvershootInterpolator
+import android.view.animation.PathInterpolator
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.BroadcastReceiver
@@ -118,6 +121,44 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+internal val sharedEmphasizedDecelerate = PathInterpolator(0.2f, 0f, 0f, 1f)
+internal val sharedEmphasizedAccelerate = PathInterpolator(0.3f, 0f, 1f, 1f)
+internal val sharedOvershootPop = OvershootInterpolator(1.5f)
+
+@SuppressLint("ClickableViewAccessibility")
+internal fun attachPressScale(view: View, pressedScale: Float = 0.95f) {
+    view.setOnTouchListener { v, event ->
+        val animEnabled = ValueAnimator.areAnimatorsEnabled()
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (!animEnabled || !v.isEnabled) return@setOnTouchListener false
+                v.animate().cancel()
+                v.animate()
+                    .scaleX(pressedScale)
+                    .scaleY(pressedScale)
+                    .setDuration(90L)
+                    .setInterpolator(sharedEmphasizedAccelerate)
+                    .start()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                v.animate().cancel()
+                if (animEnabled) {
+                    v.animate()
+                        .scaleX(1f)
+                        .scaleY(1f)
+                        .setDuration(190L)
+                        .setInterpolator(sharedOvershootPop)
+                        .start()
+                } else {
+                    v.scaleX = 1f
+                    v.scaleY = 1f
+                }
+            }
+        }
+        false
+    }
+}
 
 class MainActivity : AppCompatActivity() {
 
@@ -389,11 +430,17 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private var statusDotAnimator: android.animation.ObjectAnimator? = null
+    private val statusDotAnimators = java.util.WeakHashMap<View, android.animation.ObjectAnimator>()
 
     private fun startStatusDotPulse(dotView: View) {
-        if (statusDotAnimator != null && statusDotAnimator?.isRunning == true) return
-        statusDotAnimator = android.animation.ObjectAnimator.ofFloat(dotView, "alpha", 0.35f, 1.0f).apply {
+        if (!areMotionAnimationsEnabled()) {
+            stopStatusDotPulse(dotView)
+            return
+        }
+        val existing = statusDotAnimators[dotView]
+        if (existing != null && existing.isRunning) return
+        existing?.cancel()
+        statusDotAnimators[dotView] = android.animation.ObjectAnimator.ofFloat(dotView, View.ALPHA, 0.35f, 1.0f).apply {
             duration = 800L
             repeatMode = android.animation.ValueAnimator.REVERSE
             repeatCount = android.animation.ValueAnimator.INFINITE
@@ -402,9 +449,32 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopStatusDotPulse(dotView: View) {
-        statusDotAnimator?.cancel()
-        statusDotAnimator = null
+        statusDotAnimators.remove(dotView)?.cancel()
         dotView.alpha = 1.0f
+    }
+
+    private fun stopAllStatusDotPulses() {
+        val entries = statusDotAnimators.entries.toList()
+        statusDotAnimators.clear()
+        for ((view, animator) in entries) {
+            animator.cancel()
+            view.alpha = 1.0f
+        }
+    }
+
+    private fun syncStatusDotPulses(state: BleConnectionState = bleManager.connectionState.value) {
+        val pulsing = state is BleConnectionState.Scanning || state is BleConnectionState.Connecting
+        if (pulsing) {
+            startStatusDotPulse(binding.viewTopConnectionDot)
+            if (currentActiveTabId == R.id.nav_home) {
+                startStatusDotPulse(binding.tabCockpit.viewStatusDot)
+            } else {
+                stopStatusDotPulse(binding.tabCockpit.viewStatusDot)
+            }
+        } else {
+            stopStatusDotPulse(binding.tabCockpit.viewStatusDot)
+            stopStatusDotPulse(binding.viewTopConnectionDot)
+        }
     }
 
     private var activeDebugFilter: DebugFilter = DebugFilter.ALL
@@ -415,8 +485,19 @@ class MainActivity : AppCompatActivity() {
     private var fullscreenTftTouchView: TextView? = null
     private val isAccountTabVisible = kotlinx.coroutines.flow.MutableStateFlow(false)
     private var currentActiveTabId: Int = R.id.nav_home
+    private var lastHeaderTabId: Int = 0
+    private var lastDockIconRes: Int = 0
     private var isRestoringTabSelection = false
     private var fuelListThemeDirty = true
+    private var lastFuelListSignature: String? = null
+    private var lastPrimaryModeStyleKey: String? = null
+    private var cachedSyncTimeFormat: SimpleDateFormat? = null
+    private var cachedSyncTimeLocale: Locale? = null
+    private var cachedSyncTimeZoneId: String? = null
+    private var pendingDockIconFinalize: Runnable? = null
+    private val pressScaleViews = ArrayList<View>(38)
+    private val viewTargetVisibility = java.util.WeakHashMap<View, Boolean>()
+    private val pendingHideActions = java.util.WeakHashMap<View, () -> Unit>()
     private val mainUiHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var renderLogJob: kotlinx.coroutines.Job? = null
     private var lastRenderedLogText: String? = null
@@ -442,10 +523,7 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (binding.tabFuel.root.visibility == View.VISIBLE ||
-                    binding.tabSupport.root.visibility == View.VISIBLE ||
-                    binding.tabSettings.root.visibility == View.VISIBLE
-                ) {
+                if (currentActiveTabId != R.id.nav_home) {
                     binding.bottomNav.selectedItemId = R.id.nav_home
                 } else {
                     isEnabled = false
@@ -570,8 +648,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
-        statusDotAnimator?.cancel()
-        statusDotAnimator = null
+        stopAllStatusDotPulses()
+        flushPendingDockIcon()
         TftWifiMirrorManager.getInstance(this).setDebugPreviewVisible(false)
         try {
             unregisterReceiver(hardwareStateReceiver)
@@ -606,9 +684,27 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         renderLogJob?.cancel()
         renderLogJob = null
+        pendingDockIconFinalize = null
         mainUiHandler.removeCallbacksAndMessages(null)
-        statusDotAnimator?.cancel()
-        statusDotAnimator = null
+        stopAllStatusDotPulses()
+        viewTargetVisibility.clear()
+        pendingHideActions.clear()
+        for (view in pressScaleViews) {
+            view.animate().cancel()
+        }
+        pressScaleViews.clear()
+        if (::binding.isInitialized) {
+            binding.tabCockpit.root.animate().cancel()
+            binding.tabFuel.root.animate().cancel()
+            binding.tabFuel.layoutFuelList.animate().cancel()
+            binding.tabSupport.root.animate().cancel()
+            binding.tabSettings.root.animate().cancel()
+            binding.btnDockAction.animate().cancel()
+            binding.tvTopGreeting.animate().cancel()
+            binding.tabCockpit.cardActiveTftNavigation.animate().cancel()
+            binding.tabCockpit.cardNotificationPermissionBanner.animate().cancel()
+            binding.tabCockpit.layoutDeviceList.animate().cancel()
+        }
         activeGloveboxSheet?.dismiss()
         activeGloveboxSheet = null
         activeGloveboxView = null
@@ -818,6 +914,112 @@ class MainActivity : AppCompatActivity() {
         else -> R.id.nav_home
     }
 
+    private fun areMotionAnimationsEnabled(): Boolean = ValueAnimator.areAnimatorsEnabled()
+
+    private fun setTextIfChanged(tv: TextView, newText: CharSequence) {
+        if (!TextUtils.equals(tv.text, newText)) {
+            tv.text = newText
+        }
+    }
+
+    private fun setVisibleAnimated(
+        view: View,
+        visible: Boolean,
+        offsetDp: Float = 8f,
+        onHidden: (() -> Unit)? = null
+    ) {
+        val desiredVis = if (visible) View.VISIBLE else View.GONE
+        val prevTarget = viewTargetVisibility[view]
+        if (visible) {
+            pendingHideActions.remove(view)
+        } else if (prevTarget == false) {
+            if (view.visibility == View.GONE) {
+                onHidden?.invoke()
+            } else if (onHidden != null) {
+                pendingHideActions[view] = onHidden
+            }
+            return
+        }
+        if (prevTarget == visible && (!visible || view.visibility == View.VISIBLE)) return
+        if (prevTarget == null && view.visibility == desiredVis) {
+            viewTargetVisibility[view] = visible
+            view.alpha = 1f
+            view.translationY = 0f
+            if (!visible) onHidden?.invoke()
+            return
+        }
+        viewTargetVisibility[view] = visible
+        view.animate().cancel()
+        val parentShown = (view.parent as? View)?.isShown == true
+        if (!areMotionAnimationsEnabled() || !view.isAttachedToWindow || !parentShown) {
+            pendingHideActions.remove(view)
+            view.alpha = 1f
+            view.translationY = 0f
+            view.visibility = desiredVis
+            if (!visible) onHidden?.invoke()
+            return
+        }
+        if (visible) {
+            if (view.visibility != View.VISIBLE) {
+                view.alpha = 0f
+                view.translationY = offsetDp * resources.displayMetrics.density
+                view.visibility = View.VISIBLE
+            }
+            view.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(220L)
+                .setInterpolator(sharedEmphasizedDecelerate)
+                .withEndAction {
+                    if (viewTargetVisibility[view] == true) {
+                        view.alpha = 1f
+                        view.translationY = 0f
+                    }
+                }
+                .start()
+        } else {
+            if (view.visibility != View.VISIBLE) {
+                pendingHideActions.remove(view)
+                view.alpha = 1f
+                view.translationY = 0f
+                view.visibility = View.GONE
+                onHidden?.invoke()
+                return
+            }
+            if (onHidden != null) {
+                pendingHideActions[view] = onHidden
+            }
+            view.animate()
+                .alpha(0f)
+                .translationY(-(offsetDp * 0.5f) * resources.displayMetrics.density)
+                .setDuration(140L)
+                .setInterpolator(sharedEmphasizedAccelerate)
+                .withEndAction {
+                    if (viewTargetVisibility[view] == false) {
+                        view.visibility = View.GONE
+                        view.alpha = 1f
+                        view.translationY = 0f
+                        pendingHideActions.remove(view)?.invoke()
+                    }
+                }
+                .start()
+        }
+    }
+
+    private fun tabIndexOf(view: View): Int = when (view) {
+        binding.tabFuel.root -> 1
+        binding.tabSupport.root -> 2
+        binding.tabSettings.root -> 3
+        else -> 0
+    }
+
+    private fun tabIdOf(view: View): Int = when (view) {
+        binding.tabFuel.root -> R.id.nav_fuel
+        binding.tabSupport.root -> R.id.nav_support
+        binding.tabSettings.root -> R.id.nav_account
+        else -> R.id.nav_home
+    }
+
     private fun setupBottomNavigation() {
         binding.bottomNav.setOnItemSelectedListener { item ->
             if (isRestoringTabSelection) return@setOnItemSelectedListener true
@@ -828,11 +1030,23 @@ class MainActivity : AppCompatActivity() {
                 appSettings.activeTabKey = tabIdToKey(item.itemId)
             }
             when (item.itemId) {
-                R.id.nav_home -> switchTab(binding.tabCockpit.root)
-                R.id.nav_fuel -> switchTab(binding.tabFuel.root)
-                R.id.nav_support -> switchTab(binding.tabSupport.root)
-                R.id.nav_account -> switchTab(binding.tabSettings.root)
+                R.id.nav_home -> switchTab(binding.tabCockpit.root, animate = true)
+                R.id.nav_fuel -> switchTab(binding.tabFuel.root, animate = true)
+                R.id.nav_support -> switchTab(binding.tabSupport.root, animate = true)
+                R.id.nav_account -> switchTab(binding.tabSettings.root, animate = true)
                 else -> false
+            }
+        }
+        binding.bottomNav.setOnItemReselectedListener { item ->
+            provideHapticFeedback()
+            val activeScroll = when (item.itemId) {
+                R.id.nav_fuel -> binding.tabFuel.root
+                R.id.nav_support -> binding.tabSupport.root
+                R.id.nav_account -> binding.tabSettings.root
+                else -> binding.tabCockpit.root
+            }
+            if (activeScroll.scrollY > 0) {
+                activeScroll.smoothScrollTo(0, 0)
             }
         }
     }
@@ -844,12 +1058,7 @@ class MainActivity : AppCompatActivity() {
             R.id.nav_account -> binding.tabSettings.root
             else -> binding.tabCockpit.root
         }
-        val normalizedId = when (targetView) {
-            binding.tabFuel.root -> R.id.nav_fuel
-            binding.tabSupport.root -> R.id.nav_support
-            binding.tabSettings.root -> R.id.nav_account
-            else -> R.id.nav_home
-        }
+        val normalizedId = tabIdOf(targetView)
         currentActiveTabId = normalizedId
         if (binding.bottomNav.selectedItemId != normalizedId) {
             isRestoringTabSelection = true
@@ -861,25 +1070,33 @@ class MainActivity : AppCompatActivity() {
         }
         switchTab(
             targetView,
-            resetAccountScrollToTop = (normalizedId == R.id.nav_account && preservedAccountScrollY == 0)
+            resetAccountScrollToTop = (normalizedId == R.id.nav_account && preservedAccountScrollY == 0),
+            animate = false
         )
         if (normalizedId == R.id.nav_account && preservedAccountScrollY > 0) {
             binding.tabSettings.root.post { binding.tabSettings.root.scrollTo(0, preservedAccountScrollY) }
         }
     }
 
-    private fun switchTab(targetView: View, resetAccountScrollToTop: Boolean = true): Boolean {
-        val visibleCount = (if (binding.tabCockpit.root.visibility == View.VISIBLE) 1 else 0) +
-            (if (binding.tabFuel.root.visibility == View.VISIBLE) 1 else 0) +
-            (if (binding.tabSupport.root.visibility == View.VISIBLE) 1 else 0) +
-            (if (binding.tabSettings.root.visibility == View.VISIBLE) 1 else 0)
+    private fun switchTab(
+        targetView: View,
+        resetAccountScrollToTop: Boolean = true,
+        animate: Boolean = false
+    ): Boolean {
+        val allTabs = listOf(
+            binding.tabCockpit.root,
+            binding.tabFuel.root,
+            binding.tabSupport.root,
+            binding.tabSettings.root
+        )
+        val visibleCount = allTabs.count { it.visibility == View.VISIBLE }
+        val outgoing = allTabs.firstOrNull {
+            it !== targetView && tabIdOf(it) == lastHeaderTabId && it.visibility == View.VISIBLE
+        } ?: allTabs.firstOrNull { it !== targetView && it.visibility == View.VISIBLE }
         val alreadyVisible = targetView.visibility == View.VISIBLE && visibleCount == 1
-        if (!alreadyVisible) {
-            binding.tabCockpit.root.visibility = if (targetView === binding.tabCockpit.root) View.VISIBLE else View.GONE
-            binding.tabFuel.root.visibility = if (targetView === binding.tabFuel.root) View.VISIBLE else View.GONE
-            binding.tabSupport.root.visibility = if (targetView === binding.tabSupport.root) View.VISIBLE else View.GONE
-            binding.tabSettings.root.visibility = if (targetView === binding.tabSettings.root) View.VISIBLE else View.GONE
-        }
+        val targetTabId = tabIdOf(targetView)
+        val shouldAnimate = animate && !alreadyVisible && outgoing != null &&
+            areMotionAnimationsEnabled() && targetView.isAttachedToWindow
 
         val isAccount = targetView === binding.tabSettings.root
         isAccountTabVisible.value = isAccount
@@ -898,65 +1115,292 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (targetView === binding.tabFuel.root && fuelListThemeDirty && ::fuelLogManager.isInitialized) {
+        val deferFuelListRefresh = shouldAnimate &&
+            targetView === binding.tabFuel.root &&
+            fuelListThemeDirty &&
+            ::fuelLogManager.isInitialized
+        if (!deferFuelListRefresh &&
+            targetView === binding.tabFuel.root &&
+            fuelListThemeDirty &&
+            ::fuelLogManager.isInitialized
+        ) {
             fuelListThemeDirty = false
             updateFuelList(fuelLogManager.entries.value)
         }
-        updateDockAndHeaderForTab(targetView)
+
+        if (!alreadyVisible) {
+            for (tab in allTabs) {
+                tab.animate().cancel()
+                if (tab !== targetView && tab !== outgoing) {
+                    tab.visibility = View.GONE
+                    tab.alpha = 1f
+                    tab.translationX = 0f
+                }
+            }
+            if (targetView !== binding.tabFuel.root) {
+                binding.tabFuel.layoutFuelList.animate().cancel()
+                binding.tabFuel.layoutFuelList.alpha = 1f
+            } else if (deferFuelListRefresh && lastFuelListSignature == null && binding.tabFuel.layoutFuelList.childCount > 0) {
+                binding.tabFuel.layoutFuelList.removeAllViews()
+            }
+            val animOutgoing = if (shouldAnimate) outgoing else null
+            if (animOutgoing != null) {
+                val forward = tabIndexOf(targetView) >= tabIndexOf(animOutgoing)
+                val slidePx = dpToPx(22).toFloat()
+                val outTabId = tabIdOf(animOutgoing)
+                animOutgoing.animate()
+                    .alpha(0f)
+                    .translationX(if (forward) -slidePx * 0.65f else slidePx * 0.65f)
+                    .setDuration(130L)
+                    .setInterpolator(sharedEmphasizedAccelerate)
+                    .withEndAction {
+                        if (currentActiveTabId != outTabId) {
+                            animOutgoing.visibility = View.GONE
+                        }
+                        animOutgoing.alpha = 1f
+                        animOutgoing.translationX = 0f
+                    }
+                    .start()
+
+                targetView.bringToFront()
+                if (targetView.visibility != View.VISIBLE) {
+                    targetView.alpha = 0f
+                    targetView.translationX = if (forward) slidePx else -slidePx
+                    targetView.visibility = View.VISIBLE
+                }
+                targetView.animate()
+                    .alpha(1f)
+                    .translationX(0f)
+                    .setDuration(230L)
+                    .setInterpolator(sharedEmphasizedDecelerate)
+                    .withEndAction {
+                        if (currentActiveTabId == targetTabId) {
+                            targetView.alpha = 1f
+                            targetView.translationX = 0f
+                            if (deferFuelListRefresh && fuelListThemeDirty && ::fuelLogManager.isInitialized) {
+                                val wasEmpty = binding.tabFuel.layoutFuelList.childCount == 0
+                                fuelListThemeDirty = false
+                                updateFuelList(fuelLogManager.entries.value)
+                                if (wasEmpty && binding.tabFuel.layoutFuelList.childCount > 0 && areMotionAnimationsEnabled()) {
+                                    binding.tabFuel.layoutFuelList.animate().cancel()
+                                    binding.tabFuel.layoutFuelList.alpha = 0f
+                                    binding.tabFuel.layoutFuelList.animate()
+                                        .alpha(1f)
+                                        .setDuration(140L)
+                                        .setInterpolator(sharedEmphasizedDecelerate)
+                                        .start()
+                                }
+                            }
+                        }
+                    }
+                    .start()
+            } else {
+                for (tab in allTabs) {
+                    tab.alpha = 1f
+                    tab.translationX = 0f
+                    tab.visibility = if (tab === targetView) View.VISIBLE else View.GONE
+                }
+            }
+        }
+        updateDockAndHeaderForTab(targetView, animate = shouldAnimate)
+        if (::bleManager.isInitialized && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            syncStatusDotPulses()
+        }
         return true
+    }
+
+    private fun registerPressScale(view: View, pressedScale: Float = 0.95f) {
+        pressScaleViews.add(view)
+        attachPressScale(view, pressedScale)
+    }
+
+    private fun flushPendingDockIcon() {
+        val pending = pendingDockIconFinalize ?: return
+        mainUiHandler.removeCallbacks(pending)
+        pendingDockIconFinalize = null
+        if (::binding.isInitialized && lastDockIconRes != 0 && !isFinishing && !isDestroyed) {
+            binding.btnDockAction.setIconResource(lastDockIconRes)
+        }
     }
 
     @SuppressLint("ClickableViewAccessibility")
     private fun setupDockActionMorph() {
+        val radiusPressed = dpToPx(12)
+        val radiusDefault = dpToPx(20)
         binding.btnDockAction.setOnTouchListener { view, event ->
             val btn = view as? MaterialButton ?: return@setOnTouchListener false
-            when (event.actionMasked) {
-                android.view.MotionEvent.ACTION_DOWN -> btn.cornerRadius = dpToPx(12)
-                android.view.MotionEvent.ACTION_UP,
-                android.view.MotionEvent.ACTION_CANCEL -> btn.cornerRadius = dpToPx(20)
+            val targetRadius: Int? = when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> if (btn.isEnabled) radiusPressed else null
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> radiusDefault
+                else -> null
+            }
+            if (targetRadius != null) {
+                val isPress = event.actionMasked == MotionEvent.ACTION_DOWN
+                btn.animate().cancel()
+                if (btn.cornerRadius != targetRadius) {
+                    btn.cornerRadius = targetRadius
+                }
+                if (areMotionAnimationsEnabled()) {
+                    btn.animate()
+                        .scaleX(if (isPress) 0.91f else 1f)
+                        .scaleY(if (isPress) 0.91f else 1f)
+                        .setDuration(if (isPress) 90L else 200L)
+                        .setInterpolator(if (isPress) sharedEmphasizedAccelerate else sharedOvershootPop)
+                        .start()
+                } else {
+                    btn.scaleX = 1f
+                    btn.scaleY = 1f
+                }
             }
             false
         }
+
+        // Top bar & Cockpit tab primary actions
+        registerPressScale(binding.btnTopSos, pressedScale = 0.93f)
+        registerPressScale(binding.tabCockpit.layoutSearchBar, pressedScale = 0.975f)
+        registerPressScale(binding.tabCockpit.cardQuickHome, pressedScale = 0.92f)
+        registerPressScale(binding.tabCockpit.cardQuickWork, pressedScale = 0.92f)
+        registerPressScale(binding.tabCockpit.cardQuickFuel, pressedScale = 0.92f)
+        registerPressScale(binding.tabCockpit.cardQuickSos, pressedScale = 0.92f)
+        registerPressScale(binding.tabCockpit.btnRecalibrateCluster, pressedScale = 0.95f)
+        registerPressScale(binding.tabCockpit.btnScan, pressedScale = 0.95f)
+        registerPressScale(binding.tabCockpit.btnModeBluetoothMap, pressedScale = 0.95f)
+        registerPressScale(binding.tabCockpit.btnToggleTftHudMirror, pressedScale = 0.95f)
+        registerPressScale(binding.tabCockpit.btnCastLiveScreen, pressedScale = 0.95f)
+        registerPressScale(binding.tabCockpit.btnConfigureTftWifi, pressedScale = 0.94f)
+        registerPressScale(binding.tabCockpit.cardActiveTftNavigation, pressedScale = 0.98f)
+        registerPressScale(binding.tabCockpit.btnActiveNavReroute, pressedScale = 0.94f)
+        registerPressScale(binding.tabCockpit.btnActiveNavStop, pressedScale = 0.94f)
+        registerPressScale(binding.tabCockpit.btnEnableNotificationAccess, pressedScale = 0.95f)
+        registerPressScale(binding.tabCockpit.btnEmergencyHospitals, pressedScale = 0.95f)
+        registerPressScale(binding.tabCockpit.btnEmergencyAmbulance, pressedScale = 0.95f)
+
+        // Fuel tab primary actions
+        registerPressScale(binding.tabFuel.btnFuelAction, pressedScale = 0.94f)
+        registerPressScale(binding.tabFuel.btnAddFuel, pressedScale = 0.96f)
+        registerPressScale(binding.tabFuel.btnFindPumps, pressedScale = 0.95f)
+        registerPressScale(binding.tabFuel.btnPennyWisePickFolder, pressedScale = 0.95f)
+        registerPressScale(binding.tabFuel.btnPennyWiseSyncNow, pressedScale = 0.95f)
+
+        // Care & Service tab primary actions
+        registerPressScale(binding.tabSupport.cardServiceHistory, pressedScale = 0.98f)
+        registerPressScale(binding.tabSupport.btnMarkChainLubed, pressedScale = 0.95f)
+        registerPressScale(binding.tabSupport.btnMarkServiced, pressedScale = 0.95f)
+        registerPressScale(binding.tabSupport.btnSetServiceTarget, pressedScale = 0.95f)
+        registerPressScale(binding.tabSupport.cardBikeIssues, pressedScale = 0.98f)
+        registerPressScale(binding.tabSupport.btnSupportIssue, pressedScale = 0.95f)
+
+        // Garage & Setup tab primary actions
+        registerPressScale(binding.tabSettings.cardProfile, pressedScale = 0.98f)
+        registerPressScale(binding.tabSettings.cardMyBike, pressedScale = 0.98f)
+        registerPressScale(binding.tabSettings.btnSetupBikeModel, pressedScale = 0.95f)
+        registerPressScale(binding.tabSettings.btnEditBikeInfo, pressedScale = 0.95f)
+        registerPressScale(binding.tabSettings.btnEditOdo, pressedScale = 0.95f)
+        registerPressScale(binding.tabSettings.btnModeDark, pressedScale = 0.95f)
+        registerPressScale(binding.tabSettings.btnModeLight, pressedScale = 0.95f)
+        registerPressScale(binding.tabSettings.btnNavChooseGmaps, pressedScale = 0.95f)
+        registerPressScale(binding.tabSettings.btnNavChooseWaze, pressedScale = 0.95f)
     }
 
-    private fun updateDockAndHeaderForTab(targetView: View) {
+    private fun updateDockAndHeaderForTab(targetView: View, animate: Boolean = false) {
+        val tabId = tabIdOf(targetView)
+        val shouldPulse = animate && lastHeaderTabId != 0 && lastHeaderTabId != tabId && areMotionAnimationsEnabled()
+        lastHeaderTabId = tabId
+
+        val greeting: String
+        val iconRes: Int
+        val desc: String
         when (targetView) {
             binding.tabFuel.root -> {
-                binding.tvTopGreeting.text = "FUEL & MILEAGE"
-                binding.btnDockAction.setIconResource(R.drawable.ic_add)
-                binding.btnDockAction.contentDescription = "Log Refuel"
+                greeting = "FUEL & MILEAGE"
+                iconRes = R.drawable.ic_add
+                desc = "Log Refuel"
                 binding.btnDockAction.setOnClickListener {
                     provideHapticFeedback()
                     showRefuelBottomSheet()
                 }
             }
             binding.tabSupport.root -> {
-                binding.tvTopGreeting.text = "CARE & SERVICE"
-                binding.btnDockAction.setIconResource(R.drawable.ic_checklist)
-                binding.btnDockAction.contentDescription = "Bike Issues & Service Checklist"
+                greeting = "CARE & SERVICE"
+                iconRes = R.drawable.ic_checklist
+                desc = "Bike Issues & Service Checklist"
                 binding.btnDockAction.setOnClickListener {
                     provideHapticFeedback()
                     showBikeIssuesChecklistDialog()
                 }
             }
             binding.tabSettings.root -> {
-                binding.tvTopGreeting.text = "GARAGE & SETUP"
-                binding.btnDockAction.setIconResource(R.drawable.ic_health_shield)
-                binding.btnDockAction.contentDescription = "Emergency SOS"
+                greeting = "GARAGE & SETUP"
+                iconRes = R.drawable.ic_health_shield
+                desc = "Emergency SOS"
                 binding.btnDockAction.setOnClickListener {
                     provideHapticFeedback()
                     showEmergencyQuickActionsSheet()
                 }
             }
             else -> {
-                binding.tvTopGreeting.text = "RIDE COCKPIT"
-                binding.btnDockAction.setIconResource(R.drawable.ic_search)
-                binding.btnDockAction.contentDescription = "Search Destination & Route"
+                greeting = "RIDE COCKPIT"
+                iconRes = R.drawable.ic_search
+                desc = "Search Destination & Route"
                 binding.btnDockAction.setOnClickListener {
                     provideHapticFeedback()
                     showNavigationHubBottomSheet()
                 }
             }
+        }
+        setTextIfChanged(binding.tvTopGreeting, greeting)
+        val previousIconRes = lastDockIconRes
+        if (previousIconRes != iconRes) {
+            lastDockIconRes = iconRes
+            pendingDockIconFinalize?.let { mainUiHandler.removeCallbacks(it) }
+            pendingDockIconFinalize = null
+            if (shouldPulse && previousIconRes != 0) {
+                val oldDrawable = ContextCompat.getDrawable(this, previousIconRes)?.mutate()
+                val newDrawable = ContextCompat.getDrawable(this, iconRes)?.mutate()
+                if (oldDrawable != null && newDrawable != null) {
+                    val transition = android.graphics.drawable.TransitionDrawable(
+                        arrayOf(oldDrawable, newDrawable)
+                    ).apply {
+                        isCrossFadeEnabled = true
+                    }
+                    binding.btnDockAction.icon = transition
+                    transition.startTransition(180)
+                    val finalize = Runnable {
+                        pendingDockIconFinalize = null
+                        if (!isFinishing && !isDestroyed && lastDockIconRes == iconRes) {
+                            binding.btnDockAction.setIconResource(iconRes)
+                        }
+                    }
+                    pendingDockIconFinalize = finalize
+                    mainUiHandler.postDelayed(finalize, 200L)
+                } else {
+                    binding.btnDockAction.setIconResource(iconRes)
+                }
+            } else {
+                binding.btnDockAction.setIconResource(iconRes)
+            }
+        }
+        binding.btnDockAction.contentDescription = desc
+        if (shouldPulse) {
+            binding.tvTopGreeting.animate().cancel()
+            binding.tvTopGreeting.alpha = 0f
+            binding.tvTopGreeting.translationY = 4f * resources.displayMetrics.density
+            binding.tvTopGreeting.animate()
+                .alpha(1f)
+                .translationY(0f)
+                .setDuration(190L)
+                .setInterpolator(sharedEmphasizedDecelerate)
+                .start()
+
+            binding.btnDockAction.animate().cancel()
+            binding.btnDockAction.scaleX = 0.86f
+            binding.btnDockAction.scaleY = 0.86f
+            binding.btnDockAction.animate()
+                .scaleX(1f)
+                .scaleY(1f)
+                .setDuration(230L)
+                .setInterpolator(sharedOvershootPop)
+                .start()
         }
     }
 
@@ -991,7 +1435,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateSyncTimeDisplay() {
         val syncMs = appSettings.lastSyncedTimestampMs
         if (syncMs <= 0L) {
-            binding.tabCockpit.tvSyncTimeSubtext.text = "Not synced yet • Tap Recalibrate"
+            setTextIfChanged(binding.tabCockpit.tvSyncTimeSubtext, "Not synced yet • Tap Recalibrate")
             return
         }
         val elapsedMinutes = ((System.currentTimeMillis() - syncMs) / (60 * 1000)).coerceAtLeast(0)
@@ -999,11 +1443,20 @@ class MainActivity : AppCompatActivity() {
             elapsedMinutes < 1 -> "Synced just now"
             elapsedMinutes < 60 -> "Synced ${elapsedMinutes}m ago"
             else -> {
-                val sdf = SimpleDateFormat("hh:mm a", Locale.getDefault())
+                val locale = Locale.getDefault()
+                val timeZone = java.util.TimeZone.getDefault()
+                val sdf = cachedSyncTimeFormat?.takeIf {
+                    cachedSyncTimeLocale == locale && cachedSyncTimeZoneId == timeZone.id
+                } ?: SimpleDateFormat("hh:mm a", locale).also {
+                    it.timeZone = timeZone
+                    cachedSyncTimeFormat = it
+                    cachedSyncTimeLocale = locale
+                    cachedSyncTimeZoneId = timeZone.id
+                }
                 "Synced at ${sdf.format(Date(syncMs))}"
             }
         }
-        binding.tabCockpit.tvSyncTimeSubtext.text = text
+        setTextIfChanged(binding.tabCockpit.tvSyncTimeSubtext, text)
     }
 
     private fun updateHeroRangeDisplay() {
@@ -1015,33 +1468,35 @@ class MainActivity : AppCompatActivity() {
         val reserveMax = model.reserveCapacityLiters
 
         if (dteKm <= 0 && fuelPercent <= 0) {
-            binding.tabCockpit.tvProjectedRange.text = "--"
-            binding.tabCockpit.tvDteSubtext.text = "Tap to sync"
-            binding.tabCockpit.tvFuelLevelText.text = "0% Tank Level • 0.0L / ${formatDecimal(tankMax)}L"
-            binding.tabCockpit.progressFuelLevel.progress = 0
+            setTextIfChanged(binding.tabCockpit.tvProjectedRange, "--")
+            setTextIfChanged(binding.tabCockpit.tvDteSubtext, "Tap to sync")
+            setTextIfChanged(binding.tabCockpit.tvFuelLevelText, "0% Tank Level • 0.0L / ${formatDecimal(tankMax)}L")
+            binding.tabCockpit.progressFuelLevel.setProgressCompat(0, areMotionAnimationsEnabled())
         } else {
-            binding.tabCockpit.tvProjectedRange.text = if (dteKm > 0) dteKm.toString() else "--"
-            binding.tabCockpit.tvDteSubtext.text = "~${formatDecimal(fuelLiters.toDouble())}L in tank"
-            binding.tabCockpit.tvFuelLevelText.text = "${fuelPercent}% Tank Level • ${formatDecimal(fuelLiters.toDouble())}L / ${formatDecimal(tankMax)}L"
-            binding.tabCockpit.progressFuelLevel.progress = fuelPercent
+            setTextIfChanged(binding.tabCockpit.tvProjectedRange, if (dteKm > 0) dteKm.toString() else "--")
+            setTextIfChanged(binding.tabCockpit.tvDteSubtext, "~${formatDecimal(fuelLiters.toDouble())}L in tank")
+            setTextIfChanged(binding.tabCockpit.tvFuelLevelText, "${fuelPercent}% Tank Level • ${formatDecimal(fuelLiters.toDouble())}L / ${formatDecimal(tankMax)}L")
+            binding.tabCockpit.progressFuelLevel.setProgressCompat(fuelPercent, areMotionAnimationsEnabled())
         }
 
         // Unified Odometer & Mileage metrics across Home and Account tabs
         val totalOdo = maintenanceManager.status.value.totalOdometerKm
-        binding.tabCockpit.tvHomeOdometer.text = formatDecimal(totalOdo)
-        binding.tabSettings.tvAccountOdometer.text = "${formatDecimal(totalOdo)} km"
+        val formattedOdo = formatDecimal(totalOdo)
+        setTextIfChanged(binding.tabCockpit.tvHomeOdometer, formattedOdo)
+        setTextIfChanged(binding.tabSettings.tvAccountOdometer, "$formattedOdo km")
 
         val fuelStats = fuelLogManager.stats.value
-        if (fuelStats.averageKmpl > 0.0) {
+        val homeMileageText = if (fuelStats.averageKmpl > 0.0) {
             val prefix = if (fuelStats.isEstimatedMileage) "~" else ""
             val suffix = if (fuelStats.isEstimatedMileage) "km/l est." else "km/l avg"
-            binding.tabCockpit.tvHomeMileage.text = "$prefix${formatDecimal(fuelStats.averageKmpl)} $suffix"
+            "$prefix${formatDecimal(fuelStats.averageKmpl)} $suffix"
         } else {
-            binding.tabCockpit.tvHomeMileage.text = "-- km/l"
+            "-- km/l"
         }
+        setTextIfChanged(binding.tabCockpit.tvHomeMileage, homeMileageText)
 
-        binding.tabFuel.tvTankSpecs.text = "${formatDecimal(tankMax)}L Tank Capacity • ${formatDecimal(reserveMax)}L Res"
-        binding.tabCockpit.tvTankReserveNote.text = "Reserve triggers below ${formatDecimal(reserveMax)}L"
+        setTextIfChanged(binding.tabFuel.tvTankSpecs, "${formatDecimal(tankMax)}L Tank Capacity • ${formatDecimal(reserveMax)}L Res")
+        setTextIfChanged(binding.tabCockpit.tvTankReserveNote, "Reserve triggers below ${formatDecimal(reserveMax)}L")
         updateSyncTimeDisplay()
     }
 
@@ -1095,7 +1550,7 @@ class MainActivity : AppCompatActivity() {
         binding.tabFuel.tvFuelEntriesCount.text = "${entries.size} refill(s) logged"
 
         val fuelRatio = if (totalSpent > 0.0) ((fuelSpent / totalSpent) * 100).toInt().coerceIn(0, 100) else 0
-        binding.tabFuel.progressFuelInvestment.progress = fuelRatio
+        binding.tabFuel.progressFuelInvestment.setProgressCompat(fuelRatio, areMotionAnimationsEnabled())
         binding.tabFuel.tvFuelRatioCaption.text = if (totalSpent > 0.0) {
             "Fuel refills account for $fuelRatio% of total bike expenses"
         } else {
@@ -1123,7 +1578,7 @@ class MainActivity : AppCompatActivity() {
                 maint.nextServiceTargetOdoKm,
                 maint.serviceOverdueKm
             )
-            binding.tabSupport.progressSupportService.progress = 100
+            binding.tabSupport.progressSupportService.setProgressCompat(100, areMotionAnimationsEnabled())
             binding.tabSupport.tvSupportHealthNote.text = "Schedule periodic service to maintain engine longevity"
         } else {
             binding.tabSupport.tvSupportServiceRemaining.text = String.format(Locale.US, "%.0f", maint.serviceRemainingKm.coerceAtLeast(0.0))
@@ -1132,7 +1587,7 @@ class MainActivity : AppCompatActivity() {
 
             val serviceElapsed = (serviceInterval - maint.serviceRemainingKm.coerceIn(0.0, serviceInterval))
             val serviceProgress = ((serviceElapsed / serviceInterval) * 100).toInt().coerceIn(0, 100)
-            binding.tabSupport.progressSupportService.progress = serviceProgress
+            binding.tabSupport.progressSupportService.setProgressCompat(serviceProgress, areMotionAnimationsEnabled())
             binding.tabSupport.tvServiceHistorySummary.text = "Periodic Service • $serviceProgress% of cycle elapsed"
             binding.tabSupport.tvSupportHealthNote.text = String.format(Locale.US, "Next routine service due in %.0f km", maint.serviceRemainingKm.coerceAtLeast(0.0))
         }
@@ -1267,7 +1722,7 @@ class MainActivity : AppCompatActivity() {
             maintenanceManager.setOdometer(enteredOdo)
             recordSyncTime()
             updateHeroRangeDisplay()
-            if (binding.tabFuel.root.visibility == View.VISIBLE) {
+            if (currentActiveTabId == R.id.nav_fuel) {
                 updateFuelList(fuelLogManager.entries.value)
             } else {
                 fuelListThemeDirty = true
@@ -3855,13 +4310,17 @@ class MainActivity : AppCompatActivity() {
         binding.btnDockAction.iconTint = ColorStateList.valueOf(theme.onPrimaryColor)
 
         // Dynamic Lists (defer off-screen Fuel list inflation until tab becomes visible)
-        if (binding.tabFuel.root.visibility == View.VISIBLE) {
+        if (currentActiveTabId == R.id.nav_fuel) {
             fuelListThemeDirty = false
             try {
                 updateFuelList(fuelLogManager.entries.value)
             } catch (_: Exception) {}
         } else {
             fuelListThemeDirty = true
+            lastFuelListSignature = null
+            if (binding.tabFuel.root.visibility != View.VISIBLE) {
+                binding.tabFuel.layoutFuelList.removeAllViews()
+            }
         }
 
         lastRenderedBikesSignature = null
@@ -4802,7 +5261,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateNotificationAccessUi() {
         val granted = isNotificationAccessGranted()
         val diag = GoogleMapsNotificationListener.diagnostics.value
-        binding.tabCockpit.cardNotificationPermissionBanner.visibility = if (granted) View.GONE else View.VISIBLE
+        setVisibleAnimated(binding.tabCockpit.cardNotificationPermissionBanner, !granted)
         binding.tabSettings.tvNotificationAccessStatus.text = when {
             !granted -> "Action Required (Tap to Enable)"
             diag.mapsActiveInShade -> "Active • Live Maps notification detected"
@@ -5665,7 +6124,7 @@ class MainActivity : AppCompatActivity() {
         proceedWithGoogleMapsLaunch()
     }
 
-    private fun refreshPrimaryModeButtons(theme: CockpitTheme = currentTheme) {
+    private fun refreshPrimaryModeButtons(theme: CockpitTheme = currentTheme, updateMeta: Boolean = true) {
         val wifiMgr = TftWifiMirrorManager.getInstance(this)
         val mirror = wifiMgr.mirrorState.value
         val active = mirror.status != TftMirrorStatus.IDLE && mirror.status != TftMirrorStatus.ERROR
@@ -5676,45 +6135,53 @@ class MainActivity : AppCompatActivity() {
             else -> appSettings.primaryNavMode
         }
 
-        fun stylePrimary(btn: MaterialButton) {
-            btn.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
-            btn.strokeWidth = 0
-            btn.setTextColor(theme.onPrimaryColor)
-            btn.iconTint = ColorStateList.valueOf(theme.onPrimaryColor)
+        val styleKey = "$selectedMode:${theme.primaryColor}:${theme.onPrimaryColor}:${theme.subtleColor}:${theme.cardColor}:${theme.cardBorderColor}:${theme.accentColor}:${theme.textPrimaryColor}:${theme.textSecondaryColor}"
+        if (styleKey != lastPrimaryModeStyleKey) {
+            lastPrimaryModeStyleKey = styleKey
+
+            fun stylePrimary(btn: MaterialButton) {
+                btn.backgroundTintList = ColorStateList.valueOf(theme.primaryColor)
+                btn.strokeWidth = 0
+                btn.setTextColor(theme.onPrimaryColor)
+                btn.iconTint = ColorStateList.valueOf(theme.onPrimaryColor)
+            }
+
+            fun styleSecondary(btn: MaterialButton, subtleHighlight: Boolean) {
+                btn.backgroundTintList = ColorStateList.valueOf(if (subtleHighlight) theme.subtleColor else theme.cardColor)
+                btn.strokeWidth = dpToPx(1)
+                btn.strokeColor = ColorStateList.valueOf(if (subtleHighlight) theme.primaryColor else theme.cardBorderColor)
+                val fg = if (subtleHighlight) theme.accentColor else theme.textPrimaryColor
+                btn.setTextColor(fg)
+                btn.iconTint = ColorStateList.valueOf(if (subtleHighlight) theme.accentColor else theme.textSecondaryColor)
+            }
+
+            if (selectedMode == AppSettings.NAV_MODE_BLUETOOTH) {
+                stylePrimary(binding.tabCockpit.btnModeBluetoothMap)
+            } else {
+                styleSecondary(binding.tabCockpit.btnModeBluetoothMap, subtleHighlight = false)
+            }
+
+            // 2) TFT Mapping stays prominent when default/active; subtle border when temporarily switched
+            if (selectedMode == AppSettings.NAV_MODE_TFT_MAP) {
+                stylePrimary(binding.tabCockpit.btnToggleTftHudMirror)
+            } else {
+                styleSecondary(binding.tabCockpit.btnToggleTftHudMirror, subtleHighlight = true)
+            }
+
+            if (selectedMode == AppSettings.NAV_MODE_SCREEN_MIRROR) {
+                stylePrimary(binding.tabCockpit.btnCastLiveScreen)
+            } else {
+                styleSecondary(binding.tabCockpit.btnCastLiveScreen, subtleHighlight = false)
+            }
         }
 
-        fun styleSecondary(btn: MaterialButton, subtleHighlight: Boolean) {
-            btn.backgroundTintList = ColorStateList.valueOf(if (subtleHighlight) theme.subtleColor else theme.cardColor)
-            btn.strokeWidth = dpToPx(1)
-            btn.strokeColor = ColorStateList.valueOf(if (subtleHighlight) theme.primaryColor else theme.cardBorderColor)
-            val fg = if (subtleHighlight) theme.accentColor else theme.textPrimaryColor
-            btn.setTextColor(fg)
-            btn.iconTint = ColorStateList.valueOf(if (subtleHighlight) theme.accentColor else theme.textSecondaryColor)
-        }
-
-        if (selectedMode == AppSettings.NAV_MODE_BLUETOOTH) {
-            stylePrimary(binding.tabCockpit.btnModeBluetoothMap)
-        } else {
-            styleSecondary(binding.tabCockpit.btnModeBluetoothMap, subtleHighlight = false)
-        }
-
-        // 2) TFT Mapping stays prominent when default/active; subtle border when temporarily switched
-        if (selectedMode == AppSettings.NAV_MODE_TFT_MAP) {
-            stylePrimary(binding.tabCockpit.btnToggleTftHudMirror)
-        } else {
-            styleSecondary(binding.tabCockpit.btnToggleTftHudMirror, subtleHighlight = true)
-        }
-
-        if (selectedMode == AppSettings.NAV_MODE_SCREEN_MIRROR) {
-            stylePrimary(binding.tabCockpit.btnCastLiveScreen)
-        } else {
-            styleSecondary(binding.tabCockpit.btnCastLiveScreen, subtleHighlight = false)
-        }
-
-        binding.tabCockpit.tvTftWifiMeta.text = when (selectedMode) {
-            AppSettings.NAV_MODE_BLUETOOTH -> "BLE TBT active • Streams turn-by-turn arrows from Google Maps"
-            AppSettings.NAV_MODE_SCREEN_MIRROR -> "Mirror active • Casts phone screen directly to TFT cluster"
-            else -> "Open TFT Map active • Streams 800×480 live GPS map even locked"
+        if (updateMeta) {
+            val metaText = when (selectedMode) {
+                AppSettings.NAV_MODE_BLUETOOTH -> "BLE TBT active • Streams turn-by-turn arrows from Google Maps"
+                AppSettings.NAV_MODE_SCREEN_MIRROR -> "Mirror active • Casts phone screen directly to TFT cluster"
+                else -> "Open TFT Map active • Streams 800×480 live GPS map even locked"
+            }
+            setTextIfChanged(binding.tabCockpit.tvTftWifiMeta, metaText)
         }
     }
 
@@ -6062,10 +6529,9 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 bleManager.connectionState.collectLatest { state ->
+                syncStatusDotPulses(state)
                 when (state) {
                     is BleConnectionState.Disconnected -> {
-                        stopStatusDotPulse(binding.tabCockpit.viewStatusDot)
-                        stopStatusDotPulse(binding.viewTopConnectionDot)
                         binding.tabCockpit.viewStatusDot.backgroundTintList = ColorStateList.valueOf(currentTheme.accentColor)
                         binding.tabCockpit.tvConnectionStatus.text = "Disconnected"
                         binding.tabCockpit.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
@@ -6078,15 +6544,13 @@ class MainActivity : AppCompatActivity() {
                         binding.tabCockpit.btnScan.text = "Scan"
                         binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
                         binding.tabCockpit.btnScan.setTextColor(currentTheme.onPrimaryColor)
-                        binding.tabCockpit.layoutDeviceList.visibility = if (bleManager.discoveredBikes.value.isNotEmpty()) View.VISIBLE else View.GONE
+                        setVisibleAnimated(binding.tabCockpit.layoutDeviceList, bleManager.discoveredBikes.value.isNotEmpty())
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_disconnected)
                         binding.tvTopConnectionStatus.text = "OFFLINE"
                         binding.tvTopConnectionStatus.setTextColor(currentTheme.textTertiaryColor)
                     }
                     is BleConnectionState.Scanning -> {
-                        startStatusDotPulse(binding.tabCockpit.viewStatusDot)
-                        startStatusDotPulse(binding.viewTopConnectionDot)
                         binding.tabCockpit.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_scanning)
                         binding.tabCockpit.tvConnectionStatus.text = "Searching for bike..."
                         binding.tabCockpit.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
@@ -6095,15 +6559,13 @@ class MainActivity : AppCompatActivity() {
                         binding.tabCockpit.btnScan.text = "Stop"
                         binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.primaryColor)
                         binding.tabCockpit.btnScan.setTextColor(currentTheme.onPrimaryColor)
-                        binding.tabCockpit.layoutDeviceList.visibility = if (bleManager.discoveredBikes.value.isNotEmpty()) View.VISIBLE else View.GONE
+                        setVisibleAnimated(binding.tabCockpit.layoutDeviceList, bleManager.discoveredBikes.value.isNotEmpty())
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_scanning)
                         binding.tvTopConnectionStatus.text = "SEARCHING"
                         binding.tvTopConnectionStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_scanning))
                     }
                     is BleConnectionState.Connecting -> {
-                        startStatusDotPulse(binding.tabCockpit.viewStatusDot)
-                        startStatusDotPulse(binding.viewTopConnectionDot)
                         binding.tabCockpit.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_scanning)
                         binding.tabCockpit.tvConnectionStatus.text = "Connecting..."
                         binding.tabCockpit.tvConnectionStatus.setTextColor(currentTheme.textPrimaryColor)
@@ -6118,8 +6580,6 @@ class MainActivity : AppCompatActivity() {
                         binding.tvTopConnectionStatus.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_scanning))
                     }
                     is BleConnectionState.Connected -> {
-                        stopStatusDotPulse(binding.tabCockpit.viewStatusDot)
-                        stopStatusDotPulse(binding.viewTopConnectionDot)
                         BikeBleForegroundService.start(this@MainActivity)
                         binding.tabCockpit.viewStatusDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_connected)
                         binding.tabCockpit.tvConnectionStatus.text = "Connected (TFT) • ${state.deviceName}"
@@ -6129,7 +6589,7 @@ class MainActivity : AppCompatActivity() {
                         binding.tabCockpit.btnScan.text = "Disconnect"
                         binding.tabCockpit.btnScan.backgroundTintList = ColorStateList.valueOf(currentTheme.subtleColor)
                         binding.tabCockpit.btnScan.setTextColor(currentTheme.accentColor)
-                        binding.tabCockpit.layoutDeviceList.visibility = View.GONE
+                        setVisibleAnimated(binding.tabCockpit.layoutDeviceList, false)
                         binding.tabSettings.btnSyncPhonebookCalls.visibility = View.VISIBLE
 
                         binding.viewTopConnectionDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, R.color.status_connected)
@@ -6139,8 +6599,6 @@ class MainActivity : AppCompatActivity() {
                         recordSyncTime()
                     }
                     is BleConnectionState.Error -> {
-                        stopStatusDotPulse(binding.tabCockpit.viewStatusDot)
-                        stopStatusDotPulse(binding.viewTopConnectionDot)
                         binding.tabCockpit.viewStatusDot.backgroundTintList = ColorStateList.valueOf(currentTheme.accentColor)
                         binding.tabCockpit.tvConnectionStatus.text = state.message
                         binding.tabCockpit.btnScan.text = "Scan"
@@ -6184,6 +6642,9 @@ class MainActivity : AppCompatActivity() {
         val mirrorManager = TftWifiMirrorManager.getInstance(this)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
+                var lastTftDotRes = 0
+                var lastHandshakeColorRes = 0
+                var lastKeepScreenOn: Boolean? = null
                 mirrorManager.mirrorState.collectLatest { mirror ->
                 val active = mirror.status != TftMirrorStatus.IDLE && mirror.status != TftMirrorStatus.ERROR
                 val dotRes = when (mirror.status) {
@@ -6191,103 +6652,132 @@ class MainActivity : AppCompatActivity() {
                     TftMirrorStatus.CONNECTING_WIFI, TftMirrorStatus.WIFI_CONNECTED_WAITING_TCP -> R.color.status_scanning
                     TftMirrorStatus.IDLE, TftMirrorStatus.ERROR -> R.color.status_disconnected
                 }
-                binding.tabCockpit.viewTftWifiDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, dotRes)
+                if (dotRes != lastTftDotRes) {
+                    lastTftDotRes = dotRes
+                    binding.tabCockpit.viewTftWifiDot.backgroundTintList = ContextCompat.getColorStateList(this@MainActivity, dotRes)
+                }
 
                 val targetSsid = mirror.ssid.ifBlank {
                     appSettings.tftWifiSsid.ifBlank {
                         TftPasswordGenerator.deriveDefaultSsid(bleManager.getConnectedClusterName(), appSettings.tftWifiVin)
                     }
                 }
-                binding.tabCockpit.tvTftWifiStatus.text = when (mirror.status) {
-                    TftMirrorStatus.IDLE -> "Idle • Target $targetSsid (800×480)"
-                    TftMirrorStatus.CONNECTING_WIFI -> "Joining SoftAP $targetSsid..."
-                    TftMirrorStatus.WIFI_CONNECTED_WAITING_TCP -> "Wi-Fi linked (${mirror.clusterHost}) • Waiting for TCP 5558"
-                    TftMirrorStatus.TCP_CONNECTED_IDLE -> "Cluster TCP ready (${mirror.clusterHost}) • Idle"
-                    TftMirrorStatus.STREAMING -> {
-                        val modeLabel = when (mirror.source) {
-                            TftMirrorSource.LIVE_MAP -> "Live Map"
-                            TftMirrorSource.COCKPIT_HUD -> "HUD Mirror"
-                            TftMirrorSource.LIVE_SCREEN_CAST -> "Live Cast"
+                setTextIfChanged(
+                    binding.tabCockpit.tvTftWifiStatus,
+                    when (mirror.status) {
+                        TftMirrorStatus.IDLE -> "Idle • Target $targetSsid (800×480)"
+                        TftMirrorStatus.CONNECTING_WIFI -> "Joining SoftAP $targetSsid..."
+                        TftMirrorStatus.WIFI_CONNECTED_WAITING_TCP -> "Wi-Fi linked (${mirror.clusterHost}) • Waiting for TCP 5558"
+                        TftMirrorStatus.TCP_CONNECTED_IDLE -> "Cluster TCP ready (${mirror.clusterHost}) • Idle"
+                        TftMirrorStatus.STREAMING -> {
+                            val modeLabel = when (mirror.source) {
+                                TftMirrorSource.LIVE_MAP -> "Live Map"
+                                TftMirrorSource.COCKPIT_HUD -> "HUD Mirror"
+                                TftMirrorSource.LIVE_SCREEN_CAST -> "Live Cast"
+                            }
+                            String.format(
+                                java.util.Locale.US,
+                                "%s • %.1f fps • %s:%d",
+                                modeLabel,
+                                mirror.fps,
+                                mirror.clusterHost,
+                                com.pulsarnav.app.wifi.TftWifiProtocol.UDP_PORT
+                            )
                         }
-                        String.format(
-                            java.util.Locale.US,
-                            "%s • %.1f fps • %s:%d",
-                            modeLabel,
-                            mirror.fps,
-                            mirror.clusterHost,
-                            com.pulsarnav.app.wifi.TftWifiProtocol.UDP_PORT
-                        )
+                        TftMirrorStatus.ERROR -> "Error • Check Wi-Fi / VIN config"
                     }
-                    TftMirrorStatus.ERROR -> "Error • Check Wi-Fi / VIN config"
-                }
+                )
 
-                binding.tabCockpit.tvTftWifiMeta.text = when {
-                    !mirror.errorMessage.isNullOrBlank() -> mirror.errorMessage
-                    active && mirror.framesSent > 0 -> {
-                        val parkTag = if (mirror.isBikeStationary) "Stationary" else "Moving"
-                        val touchTag = if (mirror.lastTouchInfo.isNotBlank()) " • ${mirror.lastTouchInfo}" else ""
-                        "${mirror.framesSent} frames • ${mirror.lastFrameBytes}B (Q=${mirror.jpegQuality}) • $parkTag$touchTag"
-                    }
-                    else -> {
-                        val credHint = if (appSettings.tftWifiVin.isNotBlank() || appSettings.tftWifiPassphrase.isNotBlank()) {
-                            "SoftAP credentials saved for $targetSsid."
-                        } else {
-                            "Tap Config to enter VIN/WPA2 password or set orientation."
+                setTextIfChanged(
+                    binding.tabCockpit.tvTftWifiMeta,
+                    when {
+                        !mirror.errorMessage.isNullOrBlank() -> mirror.errorMessage
+                        active && mirror.framesSent > 0 -> {
+                            val parkTag = if (mirror.isBikeStationary) "Stationary" else "Moving"
+                            val touchTag = if (mirror.lastTouchInfo.isNotBlank()) " • ${mirror.lastTouchInfo}" else ""
+                            "${mirror.framesSent} frames • ${mirror.lastFrameBytes}B (Q=${mirror.jpegQuality}) • $parkTag$touchTag"
                         }
-                        val prefLabel = when (appSettings.primaryNavMode) {
-                            AppSettings.NAV_MODE_BLUETOOTH -> "1) Bluetooth Mapping (Google Maps BLE TBT)"
-                            AppSettings.NAV_MODE_SCREEN_MIRROR -> "3) Screen Mirroring (Google Maps Cast First)"
-                            else -> "2) TFT Mapping Default (Open TFT Map 800×480 • Lock-Proof)"
+                        else -> {
+                            val credHint = if (appSettings.tftWifiVin.isNotBlank() || appSettings.tftWifiPassphrase.isNotBlank()) {
+                                "SoftAP credentials saved for $targetSsid."
+                            } else {
+                                "Tap Config to enter VIN/WPA2 password or set orientation."
+                            }
+                            val prefLabel = when (appSettings.primaryNavMode) {
+                                AppSettings.NAV_MODE_BLUETOOTH -> "1) Bluetooth Mapping (Google Maps BLE TBT)"
+                                AppSettings.NAV_MODE_SCREEN_MIRROR -> "3) Screen Mirroring (Google Maps Cast First)"
+                                else -> "2) TFT Mapping Default (Open TFT Map 800×480 • Lock-Proof)"
+                            }
+                            "$prefLabel. $credHint"
                         }
-                        "$prefLabel. $credHint"
                     }
-                }
+                )
 
                 val isHandshaking = mirror.status == TftMirrorStatus.CONNECTING_WIFI ||
                     mirror.status == TftMirrorStatus.WIFI_CONNECTED_WAITING_TCP
-                binding.tabCockpit.progressTftHandshake.visibility = if (isHandshaking) View.VISIBLE else View.GONE
+                val handshakeVis = if (isHandshaking) View.VISIBLE else View.GONE
+                if (binding.tabCockpit.progressTftHandshake.visibility != handshakeVis) {
+                    binding.tabCockpit.progressTftHandshake.visibility = handshakeVis
+                }
                 if (isHandshaking) {
-                    binding.tabCockpit.progressTftHandshake.setIndicatorColor(
-                        if (mirror.status == TftMirrorStatus.CONNECTING_WIFI)
-                            ContextCompat.getColor(this@MainActivity, R.color.amber_accent)
-                        else
-                            ContextCompat.getColor(this@MainActivity, R.color.mint_accent)
-                    )
+                    val handshakeColorRes = if (mirror.status == TftMirrorStatus.CONNECTING_WIFI) {
+                        R.color.amber_accent
+                    } else {
+                        R.color.mint_accent
+                    }
+                    if (handshakeColorRes != lastHandshakeColorRes) {
+                        lastHandshakeColorRes = handshakeColorRes
+                        binding.tabCockpit.progressTftHandshake.setIndicatorColor(
+                            ContextCompat.getColor(this@MainActivity, handshakeColorRes)
+                        )
+                    }
                 }
 
                 val isScreenCastActive = active && mirror.source == TftMirrorSource.LIVE_SCREEN_CAST
                 val isHudActive = active && mirror.source == TftMirrorSource.COCKPIT_HUD
                 val isLiveMapActive = active && mirror.source == TftMirrorSource.LIVE_MAP
 
-                binding.tabCockpit.btnModeBluetoothMap.text = when {
-                    isHudActive -> "1) Bluetooth Mapping  •  Stop HUD Mirror"
-                    isLiveMapActive || isScreenCastActive -> "1) Bluetooth Mapping  •  Switch to GMap BLE / HUD"
-                    else -> "1) Bluetooth Mapping  •  Google Maps BLE TBT"
-                }
-                binding.tabCockpit.btnToggleTftHudMirror.text = when {
-                    isLiveMapActive -> "2) TFT Mapping (Active)  •  Tap to Stop Open TFT Map"
-                    isScreenCastActive || isHudActive -> "2) TFT Mapping (Default)  •  Switch to Open TFT Map"
-                    else -> "2) TFT Mapping (Default)  •  Open TFT Map (Lock-Proof)"
-                }
-                binding.tabCockpit.btnCastLiveScreen.text = when {
-                    isScreenCastActive -> "3) Screen Mirroring (Active)  •  Tap to Stop Cast"
-                    isLiveMapActive || isHudActive -> "3) Screen Mirroring  •  Switch to GMap Cast First"
-                    else -> "3) Screen Mirroring  •  Google Maps Cast (Opens GMap First)"
-                }
+                setTextIfChanged(
+                    binding.tabCockpit.btnModeBluetoothMap,
+                    when {
+                        isHudActive -> "1) Bluetooth Mapping  •  Stop HUD Mirror"
+                        isLiveMapActive || isScreenCastActive -> "1) Bluetooth Mapping  •  Switch to GMap BLE / HUD"
+                        else -> "1) Bluetooth Mapping  •  Google Maps BLE TBT"
+                    }
+                )
+                setTextIfChanged(
+                    binding.tabCockpit.btnToggleTftHudMirror,
+                    when {
+                        isLiveMapActive -> "2) TFT Mapping (Active)  •  Tap to Stop Open TFT Map"
+                        isScreenCastActive || isHudActive -> "2) TFT Mapping (Default)  •  Switch to Open TFT Map"
+                        else -> "2) TFT Mapping (Default)  •  Open TFT Map (Lock-Proof)"
+                    }
+                )
+                setTextIfChanged(
+                    binding.tabCockpit.btnCastLiveScreen,
+                    when {
+                        isScreenCastActive -> "3) Screen Mirroring (Active)  •  Tap to Stop Cast"
+                        isLiveMapActive || isHudActive -> "3) Screen Mirroring  •  Switch to GMap Cast First"
+                        else -> "3) Screen Mirroring  •  Google Maps Cast (Opens GMap First)"
+                    }
+                )
                 binding.tabCockpit.btnModeBluetoothMap.isEnabled = !isHandshaking
                 binding.tabCockpit.btnToggleTftHudMirror.isEnabled = !isHandshaking
                 binding.tabCockpit.btnCastLiveScreen.isEnabled = !isHandshaking
-                refreshPrimaryModeButtons()
+                refreshPrimaryModeButtons(updateMeta = false)
 
                 val isLiveCast = active && mirror.source == TftMirrorSource.LIVE_SCREEN_CAST
-                if (isLiveCast) {
-                    wasLiveCastActive = true
-                    window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                } else {
-                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                    if (wasLiveCastActive && requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-                        wasLiveCastActive = false
-                        requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                if (isLiveCast != lastKeepScreenOn) {
+                    lastKeepScreenOn = isLiveCast
+                    if (isLiveCast) {
+                        wasLiveCastActive = true
+                        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                        if (wasLiveCastActive && requestedOrientation != android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                            wasLiveCastActive = false
+                            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        }
                     }
                 }
                 }
@@ -6662,6 +7152,7 @@ class MainActivity : AppCompatActivity() {
         fullscreenTftDialog?.dismiss()
         val wifiMgr = TftWifiMirrorManager.getInstance(this)
         val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        dialog.window?.setWindowAnimations(R.style.ObsidianDialogAnimation)
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -8012,10 +8503,18 @@ class MainActivity : AppCompatActivity() {
             return
         }
         lastRenderedBikesSignature = signature
+        if (bikes.isEmpty()) {
+            setVisibleAnimated(binding.tabCockpit.layoutDeviceList, false) {
+                binding.tabCockpit.layoutDeviceList.removeAllViews()
+            }
+            return
+        }
         binding.tabCockpit.layoutDeviceList.removeAllViews()
-        binding.tabCockpit.layoutDeviceList.visibility = if (bikes.isNotEmpty()) View.VISIBLE else View.GONE
+        val shouldShow = bleManager.connectionState.value !is BleConnectionState.Connected
+        setVisibleAnimated(binding.tabCockpit.layoutDeviceList, shouldShow)
+        val inflater = LayoutInflater.from(this)
         for (bike in bikes) {
-            val itemView = LayoutInflater.from(this).inflate(R.layout.item_device, binding.tabCockpit.layoutDeviceList, false)
+            val itemView = inflater.inflate(R.layout.item_device, binding.tabCockpit.layoutDeviceList, false)
             (itemView as? MaterialCardView)?.apply {
                 setCardBackgroundColor(currentTheme.cardColor)
                 strokeColor = currentTheme.cardBorderColor
@@ -8040,6 +8539,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun observeNavigation() {
+        val mapEngine = TftNavigationMapEngine.getInstance(this@MainActivity)
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch {
@@ -8050,11 +8550,11 @@ class MainActivity : AppCompatActivity() {
                             GoogleMapsNotificationListener.currentNavStep
                         ) { nativeStep, extStep -> nativeStep ?: extStep },
                         GoogleMapsNotificationListener.diagnostics,
-                        TftNavigationMapEngine.getInstance(this@MainActivity).uiState
+                        mapEngine.uiState
                     ) { mergedStep, diag, mapUi ->
                         Triple(mergedStep, diag, mapUi)
                     }.collectLatest { (mergedStep, diag, mapUi) ->
-                        val step = mergedStep ?: TftNavigationMapEngine.getInstance(this@MainActivity).getCurrentStepForHud()
+                        val step = mergedStep ?: mapEngine.getCurrentStepForHud()
                         if (step != null) {
                             val dist = step.rawDistanceText.ifBlank { "${step.distanceMeters} m" }
                             val maneuverDesc = if (step.roundaboutExit > 0) {
@@ -8075,16 +8575,19 @@ class MainActivity : AppCompatActivity() {
                             }
                             updateNavDisplay(step.maneuver, dist, street, etaStr, step.roundaboutExit)
                         } else if (!bleManager.isSimulationRunning.value) {
-                            binding.tabSettings.tvDistance.text = "-- m"
-                            binding.tabSettings.tvStreetName.text = if (!isNotificationAccessGranted()) {
-                                "Enable Notification Access or tap Search"
-                            } else if (!diag.mapsActiveInShade) {
-                                "Waiting for Maps Notif (tap Maps Fix ›)"
-                            } else {
-                                "Waiting for Google Maps..."
-                            }
-                            binding.tabSettings.tvManeuverIcon.text = "⬆"
-                            binding.tabSettings.tvEtaBadge.text = "-- min ETA"
+                            setTextIfChanged(binding.tabSettings.tvDistance, "-- m")
+                            setTextIfChanged(
+                                binding.tabSettings.tvStreetName,
+                                if (!isNotificationAccessGranted()) {
+                                    "Enable Notification Access or tap Search"
+                                } else if (!diag.mapsActiveInShade) {
+                                    "Waiting for Maps Notif (tap Maps Fix ›)"
+                                } else {
+                                    "Waiting for Google Maps..."
+                                }
+                            )
+                            setTextIfChanged(binding.tabSettings.tvManeuverIcon, "⬆")
+                            setTextIfChanged(binding.tabSettings.tvEtaBadge, "-- min ETA")
                         }
                         val diagKey = diag.isConnected to diag.mapsActiveInShade
                         if (diagKey != lastNotifDiagKey) {
@@ -8094,19 +8597,19 @@ class MainActivity : AppCompatActivity() {
 
                         // Update Active TFT Live Navigation Dashboard Card
                         val isTftNavRunning = mapUi.routeActive || mapUi.isLoadingRoute || mapUi.isRerouting
+                        setVisibleAnimated(binding.tabCockpit.cardActiveTftNavigation, isTftNavRunning)
                         if (isTftNavRunning) {
-                            binding.tabCockpit.cardActiveTftNavigation.visibility = View.VISIBLE
                             when {
                                 mapUi.isRerouting -> {
-                                    binding.tabCockpit.tvActiveNavNextTurn.text = "Rerouting..."
-                                    binding.tabCockpit.tvActiveNavTripSummary.text = "Recalculating route to ${mapUi.destinationLabel}..."
-                                    binding.tabCockpit.tvActiveNavStatusBadge.text = "REROUTING"
+                                    setTextIfChanged(binding.tabCockpit.tvActiveNavNextTurn, "Rerouting...")
+                                    setTextIfChanged(binding.tabCockpit.tvActiveNavTripSummary, "Recalculating route to ${mapUi.destinationLabel}...")
+                                    setTextIfChanged(binding.tabCockpit.tvActiveNavStatusBadge, "REROUTING")
                                     binding.tabCockpit.btnActiveNavReroute.isEnabled = false
                                 }
                                 mapUi.isLoadingRoute -> {
-                                    binding.tabCockpit.tvActiveNavNextTurn.text = "Calculating Route"
-                                    binding.tabCockpit.tvActiveNavTripSummary.text = "Looking up ${mapUi.destinationLabel}..."
-                                    binding.tabCockpit.tvActiveNavStatusBadge.text = "CALCULATING"
+                                    setTextIfChanged(binding.tabCockpit.tvActiveNavNextTurn, "Calculating Route")
+                                    setTextIfChanged(binding.tabCockpit.tvActiveNavTripSummary, "Looking up ${mapUi.destinationLabel}...")
+                                    setTextIfChanged(binding.tabCockpit.tvActiveNavStatusBadge, "CALCULATING")
                                     binding.tabCockpit.btnActiveNavReroute.isEnabled = false
                                 }
                                 else -> {
@@ -8118,17 +8621,15 @@ class MainActivity : AppCompatActivity() {
                                     } else {
                                         mapUi.destinationLabel.ifBlank { "TFT Live Navigation" }
                                     }
-                                    binding.tabCockpit.tvActiveNavNextTurn.text = turnTitle
+                                    setTextIfChanged(binding.tabCockpit.tvActiveNavNextTurn, turnTitle)
                                     val stats = listOfNotNull(
                                         mapUi.remainingDistanceText.ifBlank { null },
                                         mapUi.remainingEtaText.ifBlank { null }
                                     ).joinToString(" • ")
-                                    binding.tabCockpit.tvActiveNavTripSummary.text = stats.ifBlank { "Active on TFT Cluster" }
-                                    binding.tabCockpit.tvActiveNavStatusBadge.text = "TFT LIVE"
+                                    setTextIfChanged(binding.tabCockpit.tvActiveNavTripSummary, stats.ifBlank { "Active on TFT Cluster" })
+                                    setTextIfChanged(binding.tabCockpit.tvActiveNavStatusBadge, "TFT LIVE")
                                 }
                             }
-                        } else {
-                            binding.tabCockpit.cardActiveTftNavigation.visibility = View.GONE
                         }
                     }
                 }
@@ -8145,16 +8646,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateNavDisplay(m: Maneuver, distText: String, street: String, etaText: String, roundaboutExit: Int = 0) {
-        binding.tabSettings.tvDistance.text = distText
-        binding.tabSettings.tvStreetName.text = street
-        binding.tabSettings.tvManeuverIcon.text = if (
-            roundaboutExit > 0 && (m == Maneuver.ROUNDABOUT_LEFT || m == Maneuver.ROUNDABOUT_RIGHT)
-        ) {
-            "${getArrowForManeuver(m)}$roundaboutExit"
-        } else {
-            getArrowForManeuver(m)
-        }
-        binding.tabSettings.tvEtaBadge.text = etaText
+        setTextIfChanged(binding.tabSettings.tvDistance, distText)
+        setTextIfChanged(binding.tabSettings.tvStreetName, street)
+        setTextIfChanged(
+            binding.tabSettings.tvManeuverIcon,
+            if (roundaboutExit > 0 && (m == Maneuver.ROUNDABOUT_LEFT || m == Maneuver.ROUNDABOUT_RIGHT)) {
+                "${getArrowForManeuver(m)}$roundaboutExit"
+            } else {
+                getArrowForManeuver(m)
+            }
+        )
+        setTextIfChanged(binding.tabSettings.tvEtaBadge, etaText)
     }
 
     private fun updateSimulationUiState(running: Boolean, maneuver: Maneuver?) {
@@ -8549,7 +9051,7 @@ class MainActivity : AppCompatActivity() {
                 maintenanceManager.status.collectLatest { s ->
                     updateHeroRangeDisplay()
                     binding.tabSupport.tvChainRemaining.text = String.format(Locale.US, "%.0f km left", s.chainLubeRemainingKm)
-                    binding.tabSupport.progressChain.progress = s.chainLubePercent
+                    binding.tabSupport.progressChain.setProgressCompat(s.chainLubePercent, areMotionAnimationsEnabled())
                     binding.tabSupport.tvSupportChainRemaining.text = String.format(Locale.US, "Chain Lube: %.0f km left", s.chainLubeRemainingKm.coerceAtLeast(0.0))
 
                     if (s.isServiceOverdue) {
@@ -8557,11 +9059,11 @@ class MainActivity : AppCompatActivity() {
                         binding.tabSupport.tvSupportServiceRemainingUnit.visibility = View.GONE
                         binding.tabSupport.tvSupportServiceRemaining.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_disconnected))
                         binding.tabSupport.tvServiceHistorySummary.text = "Service Overdue • Immediate maintenance required"
-                        binding.tabSupport.progressSupportService.progress = 100
+                        binding.tabSupport.progressSupportService.setProgressCompat(100, areMotionAnimationsEnabled())
                         binding.tabSupport.tvSupportHealthNote.text = "Schedule periodic service to maintain engine longevity"
                         binding.tabSupport.tvServiceRemaining.text = String.format(Locale.US, "OVERDUE by %.0f km", s.serviceOverdueKm)
                         binding.tabSupport.tvServiceRemaining.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_disconnected))
-                        binding.tabSupport.progressService.progress = 100
+                        binding.tabSupport.progressService.setProgressCompat(100, areMotionAnimationsEnabled())
                     } else {
                         binding.tabSupport.tvSupportServiceRemaining.text = String.format(Locale.US, "%.0f", s.serviceRemainingKm.coerceAtLeast(0.0))
                         binding.tabSupport.tvSupportServiceRemainingUnit.visibility = View.VISIBLE
@@ -8569,12 +9071,12 @@ class MainActivity : AppCompatActivity() {
                         val serviceInterval = if (s.nextServiceTargetOdoKm <= 750.0) 500.0 else MaintenanceManager.SERVICE_INTERVAL_KM
                         val serviceElapsed = (serviceInterval - s.serviceRemainingKm.coerceIn(0.0, serviceInterval))
                         val serviceProgress = ((serviceElapsed / serviceInterval) * 100).toInt().coerceIn(0, 100)
-                        binding.tabSupport.progressSupportService.progress = serviceProgress
+                        binding.tabSupport.progressSupportService.setProgressCompat(serviceProgress, areMotionAnimationsEnabled())
                         binding.tabSupport.tvServiceHistorySummary.text = "Periodic Service • $serviceProgress% of cycle elapsed"
                         binding.tabSupport.tvSupportHealthNote.text = String.format(Locale.US, "Next routine service due in %.0f km", s.serviceRemainingKm.coerceAtLeast(0.0))
                         binding.tabSupport.tvServiceRemaining.text = String.format(Locale.US, "%.0f km left (Target: %.0f km)", s.serviceRemainingKm, s.nextServiceTargetOdoKm)
                         binding.tabSupport.tvServiceRemaining.setTextColor(if (s.isServiceDue) ContextCompat.getColor(this@MainActivity, R.color.amber_accent) else currentTheme.accentColor)
-                        binding.tabSupport.progressService.progress = s.servicePercent
+                        binding.tabSupport.progressService.setProgressCompat(s.servicePercent, areMotionAnimationsEnabled())
                     }
 
                     if (s.isChainLubeDue) {
@@ -8617,7 +9119,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 launch {
                     fuelLogManager.entries.collectLatest { entries ->
-                        if (binding.tabFuel.root.visibility == View.VISIBLE) {
+                        if (currentActiveTabId == R.id.nav_fuel) {
                             fuelListThemeDirty = false
                             updateFuelList(entries)
                         } else {
@@ -8660,8 +9162,6 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetTextI18n")
     private fun updateFuelList(entries: List<com.pulsarnav.app.maintenance.FuelEntry>) {
-        binding.tabFuel.layoutFuelList.removeAllViews()
-
         val prompt = FuelEconomyCalculator.evaluateRiderFuelPrompt(
             bikeOdoKm = maintenanceManager.status.value.totalOdometerKm,
             fuelLiters = appSettings.fuelLevelLiters,
@@ -8672,8 +9172,43 @@ class MainActivity : AppCompatActivity() {
             entries = entries,
             stats = fuelLogManager.stats.value
         )
+        val currSymbol = appSettings.currentCurrencySymbol
+        val signature = buildString(128 + entries.size * 64) {
+            val fs = '\u001F'
+            val rs = '\u001E'
+            append(currentTheme.cardColor).append(fs)
+            append(currentTheme.cardBorderColor).append(fs)
+            append(currentTheme.accentColor).append(fs)
+            append(currentTheme.subtleColor).append(fs)
+            append(currentTheme.textPrimaryColor).append(fs)
+            append(currentTheme.textSecondaryColor).append(fs)
+            append(currentTheme.textTertiaryColor).append(rs)
+            append(currSymbol).append(rs)
+            append(prompt.type.name).append(fs).append(prompt.title).append(fs).append(prompt.message).append(fs).append(prompt.ctaLabel)
+            for (entry in entries) {
+                append(rs).append(entry.id)
+                append(fs).append(entry.timestampMs)
+                append(fs).append(entry.formattedDate)
+                append(fs).append(entry.odometerKm)
+                append(fs).append(entry.liters)
+                append(fs).append(entry.totalCostInr)
+                append(fs).append(entry.calculatedKmpl)
+                append(fs).append(entry.isFullTank)
+                append(fs).append(entry.tankBarsAfter)
+                append(fs).append(entry.effectiveFillType().name)
+                append(fs).append(entry.effectivePricePerLiter())
+            }
+        }
+        if (signature == lastFuelListSignature && binding.tabFuel.layoutFuelList.childCount > 0) {
+            return
+        }
+        lastFuelListSignature = signature
+
+        val inflater = LayoutInflater.from(this)
+        binding.tabFuel.layoutFuelList.removeAllViews()
+
         if (prompt.type != FuelPromptType.NONE) {
-            val promptView = LayoutInflater.from(this).inflate(R.layout.item_fuel_prompt, binding.tabFuel.layoutFuelList, false)
+            val promptView = inflater.inflate(R.layout.item_fuel_prompt, binding.tabFuel.layoutFuelList, false)
             (promptView as? com.google.android.material.card.MaterialCardView)?.let { card ->
                 card.setCardBackgroundColor(currentTheme.subtleColor)
                 card.strokeColor = currentTheme.accentColor
@@ -8712,9 +9247,8 @@ class MainActivity : AppCompatActivity() {
             binding.tabFuel.layoutFuelList.addView(emptyView)
             return
         }
-        val currSymbol = appSettings.currentCurrencySymbol
         for (entry in entries) {
-            val view = LayoutInflater.from(this).inflate(R.layout.item_fuel, binding.tabFuel.layoutFuelList, false)
+            val view = inflater.inflate(R.layout.item_fuel, binding.tabFuel.layoutFuelList, false)
             (view as? com.google.android.material.card.MaterialCardView)?.let { card ->
                 card.setCardBackgroundColor(currentTheme.cardColor)
                 card.strokeColor = currentTheme.cardBorderColor
