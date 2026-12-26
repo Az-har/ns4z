@@ -160,6 +160,11 @@
             </intent-filter>
         </receiver>
 
+        <!-- PennyWise auto-logged fuel notification quick actions (internal only) -->
+        <receiver
+            android:name=".receiver.PennyWiseFuelActionReceiver"
+            android:exported="false" />
+
         <!-- Android Quick Settings (QS) Tile Service for 1-Tap Bike Casting -->
         <service
             android:name=".service.PulsarNavTileService"

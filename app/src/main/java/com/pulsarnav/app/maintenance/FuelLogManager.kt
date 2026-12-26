@@ -166,7 +166,8 @@ class FuelLogManager private constructor(private val context: Context) {
         pricePerLiter: Double? = null,
         fillType: FuelFillType? = null,
         timestampMs: Long? = null,
-        tankBarsAfter: Int? = null
+        tankBarsAfter: Int? = null,
+        commitSync: Boolean = false
     ): FuelEntry? {
         var oldEntryOdoKm = 0.0
         var updatedEntry: FuelEntry? = null
@@ -202,7 +203,7 @@ class FuelLogManager private constructor(private val context: Context) {
             FuelEconomyCalculator.recalculateChainedStats(current).also { nextList ->
                 _entries.value = nextList
                 _stats.value = FuelEconomyCalculator.computeStats(nextList)
-                saveEntries(nextList)
+                saveEntries(nextList, commitSync = commitSync)
             }
         }
         val maintenanceManager = MaintenanceManager.getInstance(context)
@@ -216,17 +217,17 @@ class FuelLogManager private constructor(private val context: Context) {
         return recalculated.firstOrNull { it.id == id } ?: updatedEntry
     }
 
-    fun deleteFuelEntry(id: String): Boolean {
-        val recalculated = synchronized(stateLock) {
+    fun deleteFuelEntry(id: String, commitSync: Boolean = false): Boolean {
+        return synchronized(stateLock) {
             val current = _entries.value.toMutableList()
-            if (!current.removeAll { it.id == id }) return false
+            if (!current.removeAll { it.id == id }) return@synchronized false
             FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
                 _entries.value = updated
                 _stats.value = FuelEconomyCalculator.computeStats(updated)
-                saveEntries(updated)
+                saveEntries(updated, commitSync = commitSync)
             }
+            true
         }
-        return true
     }
 
     /**
@@ -254,7 +255,7 @@ class FuelLogManager private constructor(private val context: Context) {
         return addedCount
     }
 
-    private fun saveEntries(list: List<FuelEntry>) {
+    private fun saveEntries(list: List<FuelEntry>, commitSync: Boolean = false) {
         val array = JSONArray()
         for (e in list) {
             val obj = JSONObject().apply {
@@ -271,7 +272,8 @@ class FuelLogManager private constructor(private val context: Context) {
             }
             array.put(obj)
         }
-        prefs.edit().putString(KEY_FUEL_LIST, array.toString()).apply()
+        val editor = prefs.edit().putString(KEY_FUEL_LIST, array.toString())
+        if (commitSync) editor.commit() else editor.apply()
     }
 
     private fun loadEntries(): List<FuelEntry> {

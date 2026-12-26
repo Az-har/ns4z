@@ -922,6 +922,7 @@ class BajajBleManager private constructor(private val context: Context) {
             com.pulsarnav.app.maintenance.MaintenanceManager.getInstance(context).addDistance(trip.distanceKm)
         }
         com.pulsarnav.app.location.ParkingManager.getInstance(context).onBikeDisconnected()
+        com.pulsarnav.app.maintenance.PennyWiseFuelSyncManager.getInstance(context).syncIfDueAsync()
     }
 
     fun onSystemAclConnected() = runOnBle {
@@ -1490,6 +1491,7 @@ class BajajBleManager private constructor(private val context: Context) {
             hasStartedRideSession = true
             com.pulsarnav.app.tracking.RideTracker.getInstance(context).onBikeConnected()
         }
+        com.pulsarnav.app.maintenance.PennyWiseFuelSyncManager.getInstance(context).syncIfDueAsync()
         Log.i(TAG, "Pulsar Cluster Link READY ($reason)")
         DebugLogRepository.bleEvent(
             "NS400Z TFT link READY ($connectedDeviceName)",

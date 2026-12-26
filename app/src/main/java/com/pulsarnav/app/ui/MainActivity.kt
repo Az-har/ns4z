@@ -133,7 +133,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var parkingManager: ParkingManager
     private lateinit var maintenanceManager: MaintenanceManager
     private lateinit var fuelLogManager: FuelLogManager
+    private lateinit var pennyWiseSyncManager: com.pulsarnav.app.maintenance.PennyWiseFuelSyncManager
     private lateinit var mediaControlManager: MediaControlManager
+    private var isBindingPennyWiseToggle: Boolean = false
+    private var openedEditFuelFromIntent: Boolean = false
 
     private var currentTheme: CockpitTheme = getThemeDefinition(AppSettings.THEME_WINE_RED, isLightMode = false)
 
@@ -180,6 +183,34 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
         uri?.let { importVaultFromUri(it) }
+    }
+
+    private val pennyWiseFolderPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocumentTree()
+    ) { uri: Uri? ->
+        uri?.let { treeUri ->
+            val oldUri = pennyWiseSyncManager.syncState.value.folderUri?.let { raw ->
+                try { Uri.parse(raw) } catch (_: Exception) { null }
+            }
+            try {
+                contentResolver.takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: SecurityException) {
+                showFeedback("Could not persist folder permission", isAlert = true)
+                return@let
+            }
+            if (oldUri != null && oldUri != treeUri) {
+                try {
+                    contentResolver.releasePersistableUriPermission(oldUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (_: SecurityException) {}
+            }
+            pennyWiseSyncManager.setFolderUri(treeUri)
+            val missingNotif = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            showFeedback(
+                if (missingNotif) "Folder linked — allow Notifications for fuel quick actions"
+                else "PennyWise backup folder linked"
+            )
+        }
     }
 
     private val tftScreenCaptureLauncher = registerForActivityResult(
@@ -430,6 +461,7 @@ class MainActivity : AppCompatActivity() {
         parkingManager = ParkingManager.getInstance(this)
         maintenanceManager = MaintenanceManager.getInstance(this)
         fuelLogManager = FuelLogManager.getInstance(this)
+        pennyWiseSyncManager = com.pulsarnav.app.maintenance.PennyWiseFuelSyncManager.getInstance(this)
         mediaControlManager = MediaControlManager.getInstance(this)
 
         telemetryManager.initialize()
@@ -487,7 +519,7 @@ class MainActivity : AppCompatActivity() {
         binding.tabSettings.tvAppVersionTitle.text = "NS4Z • v${com.pulsarnav.app.BuildConfig.VERSION_NAME}"
 
         binding.root.post {
-            if (!appSettings.isSetupCompleted) {
+            if (!appSettings.isSetupCompleted && !openedEditFuelFromIntent) {
                 showVehicleSetupBottomSheet()
             }
         }
@@ -563,6 +595,7 @@ class MainActivity : AppCompatActivity() {
         updateFuelPriceUi()
         updateBikeIssuesSummary()
         updateNavAppSelectionUi()
+        pennyWiseSyncManager.syncIfDueAsync()
 
         // Auto-connect when returning to the app if Bluetooth is active and not connected
         if (bleManager.connectionState.value is BleConnectionState.Disconnected) {
@@ -623,6 +656,21 @@ class MainActivity : AppCompatActivity() {
             "com.pulsarnav.action.LOG_REFUEL" -> {
                 showRefuelBottomSheet()
             }
+            com.pulsarnav.app.maintenance.PennyWiseFuelSyncManager.ACTION_EDIT_FUEL_ENTRY -> {
+                val entryId = intent.getStringExtra(com.pulsarnav.app.maintenance.PennyWiseFuelSyncManager.EXTRA_FUEL_ENTRY_ID)
+                restoreActiveTab(R.id.nav_fuel)
+                val target = if (com.pulsarnav.app.maintenance.PennyWiseBackupParser.isValidPennyWiseEntryId(entryId)) {
+                    fuelLogManager.entries.value.firstOrNull { it.id == entryId }
+                } else {
+                    null
+                }
+                if (target != null) {
+                    openedEditFuelFromIntent = true
+                    showRefuelBottomSheet(target)
+                } else {
+                    showFeedback("Fuel entry no longer exists", isAlert = true)
+                }
+            }
             Intent.ACTION_SEND -> {
                 val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
                     ?: intent.getStringExtra(Intent.EXTRA_SUBJECT)
@@ -647,6 +695,7 @@ class MainActivity : AppCompatActivity() {
         intent.data = null
         intent.removeExtra(Intent.EXTRA_TEXT)
         intent.removeExtra(Intent.EXTRA_SUBJECT)
+        intent.removeExtra(com.pulsarnav.app.maintenance.PennyWiseFuelSyncManager.EXTRA_FUEL_ENTRY_ID)
         setIntent(Intent(this, MainActivity::class.java))
     }
 
@@ -1734,6 +1783,76 @@ class MainActivity : AppCompatActivity() {
         binding.tabFuel.rowFuelPriceSetting.setOnClickListener {
             provideHapticFeedback()
             showEditPetrolPriceDialog()
+        }
+
+        // PennyWise Fuel Sync Controls
+        binding.tabFuel.btnPennyWisePickFolder.setOnClickListener {
+            provideHapticFeedback()
+            try {
+                pennyWiseFolderPicker.launch(null)
+            } catch (_: android.content.ActivityNotFoundException) {
+                showFeedback("No folder picker available on this device", isAlert = true)
+            }
+        }
+        binding.tabFuel.btnPennyWiseSyncNow.setOnClickListener {
+            provideHapticFeedback()
+            if (!pennyWiseSyncManager.hasFolderConfigured()) {
+                try {
+                    pennyWiseFolderPicker.launch(null)
+                } catch (_: android.content.ActivityNotFoundException) {
+                    showFeedback("No folder picker available on this device", isAlert = true)
+                }
+                return@setOnClickListener
+            }
+            val activityRef = java.lang.ref.WeakReference(this)
+            pennyWiseSyncManager.syncNowAsync(force = true) { outcome ->
+                val act = activityRef.get() ?: return@syncNowAsync
+                act.runOnUiThread {
+                    if (act.isFinishing || act.isDestroyed) return@runOnUiThread
+                    val msg = when (outcome) {
+                        is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Imported ->
+                            if (outcome.count > 0) "Synced +${outcome.count} fuel ${if (outcome.count == 1) "entry" else "entries"}"
+                            else "PennyWise fuel log is up to date"
+                        is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Baselined ->
+                            "Baseline set (${outcome.count} past entries skipped)"
+                        is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Failed -> outcome.reason
+                        com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.SkippedBusy -> "Sync already running..."
+                        else -> "Up to date"
+                    }
+                    act.showFeedback(msg, isAlert = outcome is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Failed)
+                }
+            }
+        }
+        binding.tabFuel.switchPennyWiseImportPast.setOnCheckedChangeListener { _, isChecked ->
+            if (isBindingPennyWiseToggle) return@setOnCheckedChangeListener
+            provideHapticFeedback()
+            if (isChecked && pennyWiseSyncManager.hasFolderConfigured()) {
+                MaterialAlertDialogBuilder(this)
+                    .setTitle("Import Past Fuel Entries?")
+                    .setMessage("Historical PennyWise transactions will be added using your current odometer and petrol price. You can edit them individually afterward.")
+                    .setPositiveButton("Import") { _, _ ->
+                        pennyWiseSyncManager.setImportPastEntries(true)
+                    }
+                    .setNegativeButton("Cancel") { _, _ ->
+                        isBindingPennyWiseToggle = true
+                        try {
+                            binding.tabFuel.switchPennyWiseImportPast.isChecked = false
+                        } finally {
+                            isBindingPennyWiseToggle = false
+                        }
+                    }
+                    .setOnCancelListener {
+                        isBindingPennyWiseToggle = true
+                        try {
+                            binding.tabFuel.switchPennyWiseImportPast.isChecked = false
+                        } finally {
+                            isBindingPennyWiseToggle = false
+                        }
+                    }
+                    .show()
+            } else {
+                pennyWiseSyncManager.setImportPastEntries(isChecked)
+            }
         }
 
         // Edit Rider Profile
@@ -3356,6 +3475,7 @@ class MainActivity : AppCompatActivity() {
             binding.tabFuel.cardNearbyPumps,
             binding.tabFuel.cardAddFuel,
             binding.tabFuel.cardFuelBreakdown,
+            binding.tabFuel.cardPennyWiseSync,
             binding.tabFuel.cardFuelLog,
             binding.tabSupport.cardServiceHistory,
             binding.tabSupport.cardChainLube,
@@ -3558,6 +3678,14 @@ class MainActivity : AppCompatActivity() {
         binding.tabFuel.tvFuelPriceTitle.setTextColor(theme.textPrimaryColor)
         binding.tabFuel.tvFuelPriceCountrySubtitle.setTextColor(theme.textSecondaryColor)
         binding.tabFuel.tvEditFuelPriceAction.setTextColor(theme.accentColor)
+        binding.tabFuel.tvPennyWiseSyncStatus.setTextColor(theme.textPrimaryColor)
+        binding.tabFuel.tvPennyWiseSyncMeta.setTextColor(theme.textSecondaryColor)
+        binding.tabFuel.btnPennyWisePickFolder.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
+        binding.tabFuel.btnPennyWisePickFolder.strokeColor = ColorStateList.valueOf(theme.borderColor)
+        binding.tabFuel.btnPennyWisePickFolder.setTextColor(theme.accentColor)
+        binding.tabFuel.btnPennyWiseSyncNow.backgroundTintList = ColorStateList.valueOf(theme.surfaceColor)
+        binding.tabFuel.btnPennyWiseSyncNow.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+        binding.tabFuel.btnPennyWiseSyncNow.setTextColor(theme.textPrimaryColor)
 
         // Account Tab
         binding.tabSettings.ivProfileAvatar.imageTintList = ColorStateList.valueOf(theme.accentColor)
@@ -3665,7 +3793,8 @@ class MainActivity : AppCompatActivity() {
             binding.tabSettings.switchWhatsAppAlerts,
             binding.tabSettings.switchTelemetry,
             binding.tabSettings.switchSkipHeadunitNav,
-            binding.tabSettings.switchSmsReject
+            binding.tabSettings.switchSmsReject,
+            binding.tabFuel.switchPennyWiseImportPast
         )
         val switchStates = arrayOf(
             intArrayOf(android.R.attr.state_checked),
@@ -5146,6 +5275,9 @@ class MainActivity : AppCompatActivity() {
                     .setMessage("Delete refuel record from ${existingEntry.formattedDate}? This cannot be undone.")
                     .setPositiveButton("Delete") { _, _ ->
                         fuelLogManager.deleteFuelEntry(existingEntry.id)
+                        if (existingEntry.id.startsWith(com.pulsarnav.app.maintenance.PennyWiseBackupParser.ID_PREFIX)) {
+                            pennyWiseSyncManager.markIgnored(existingEntry.id)
+                        }
                         recordSyncTime()
                         updateHeroRangeDisplay()
                         provideHapticFeedback()
@@ -5169,11 +5301,6 @@ class MainActivity : AppCompatActivity() {
             ) {
                 showFeedback("Enter valid Odometer, Litres (> 0), and Cost.", isAlert = true)
                 return@setOnClickListener
-            }
-
-            if (enteredRate > 0.0) {
-                appSettings.petrolPricePerLiter = enteredRate
-                updateFuelPriceUi()
             }
 
             val isFull = selectedFillType == FuelFillType.FULL_TANK
@@ -5201,8 +5328,12 @@ class MainActivity : AppCompatActivity() {
                 )
             }
 
-            val topId = fuelLogManager.entries.value.firstOrNull()?.id
-            if (!isEdit || savedEntry?.id == topId) {
+            val topIdAfterSave = fuelLogManager.entries.value.firstOrNull()?.id
+            if (savedEntry?.id == topIdAfterSave) {
+                if (enteredRate > 0.0) {
+                    appSettings.petrolPricePerLiter = enteredRate
+                    updateFuelPriceUi()
+                }
                 val fuelState = FuelEconomyCalculator.computeFuelStateAfterRefuel(
                     currentLiters = appSettings.fuelLevelLiters,
                     addedLiters = liters,
@@ -8455,6 +8586,35 @@ class MainActivity : AppCompatActivity() {
                             updateFuelList(entries)
                         } else {
                             fuelListThemeDirty = true
+                        }
+                    }
+                }
+                launch {
+                    pennyWiseSyncManager.syncState.collectLatest { state ->
+                        binding.tabFuel.tvPennyWiseSyncStatus.text = state.statusMessage
+                        val metaSuffix = if (state.isSyncing) {
+                            "Syncing..."
+                        } else if (state.lastSyncMs > 0L) {
+                            val ago = android.text.format.DateUtils.getRelativeTimeSpanString(
+                                state.lastSyncMs,
+                                System.currentTimeMillis(),
+                                android.text.format.DateUtils.MINUTE_IN_MILLIS
+                            )
+                            "Last checked $ago"
+                        } else {
+                            "Matches Petrol & Fuel"
+                        }
+                        binding.tabFuel.tvPennyWiseSyncMeta.text = "${state.folderLabel} • $metaSuffix"
+                        binding.tabFuel.btnPennyWiseSyncNow.isEnabled = !state.isSyncing
+                        binding.tabFuel.btnPennyWiseSyncNow.alpha = if (state.isSyncing) 0.5f else 1.0f
+                        binding.tabFuel.btnPennyWisePickFolder.text = if (state.isConfigured) "Change Folder" else "Pick Folder"
+                        isBindingPennyWiseToggle = true
+                        try {
+                            if (binding.tabFuel.switchPennyWiseImportPast.isChecked != state.importPastEntries) {
+                                binding.tabFuel.switchPennyWiseImportPast.isChecked = state.importPastEntries
+                            }
+                        } finally {
+                            isBindingPennyWiseToggle = false
                         }
                     }
                 }
