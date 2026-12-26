@@ -540,6 +540,19 @@ object TftMapMathAndParser {
         return ((Math.toDegrees(atan2(y, x)) + 360.0) % 360.0).toFloat()
     }
 
+    /**
+     * Screen-space rotation (clockwise degrees from UP) for the bike arrow drawn outside the rotated map layer:
+     * - Heading-Up: always 0° (arrow points straight up along the rotated direction of travel)
+     * - North-Up: normalized heading clockwise from North
+     */
+    fun computeCursorScreenRotationDeg(
+        rotateMapByHeading: Boolean,
+        cursorBearingDeg: Float
+    ): Float {
+        if (rotateMapByHeading || !cursorBearingDeg.isFinite()) return 0f
+        return ((cursorBearingDeg % 360f) + 360f) % 360f
+    }
+
     fun lngToNormX(lng: Double): Double = (lng + 180.0) / 360.0
 
     fun latToNormY(lat: Double): Double {
@@ -3277,6 +3290,9 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
         val safeBearingDeg = if (bearingDeg.isFinite()) bearingDeg else 0f
         canvas.save()
         canvas.translate(anchorX, anchorY)
+
+        // Isolate map rotation so the bike cursor is drawn in true screen space (fixes arrow spinning backwards in Heading-Up).
+        canvas.save()
         if (rotateMapByHeading && safeBearingDeg != 0f) {
             canvas.rotate(-safeBearingDeg)
         }
@@ -3431,10 +3447,16 @@ class TftNavigationMapEngine private constructor(private val context: Context) {
             }
         }
 
-        // Rotate bike cursor back to actual heading relative to map
+        // Exit rotated map frame before drawing bike cursor so Heading-Up stays straight UP and North-Up points at heading.
+        canvas.restore()
+
         canvas.save()
-        if (!rotateMapByHeading) {
-            canvas.rotate(cursorBearingDeg)
+        val cursorScreenRotDeg = TftMapMathAndParser.computeCursorScreenRotationDeg(
+            rotateMapByHeading = rotateMapByHeading,
+            cursorBearingDeg = cursorBearingDeg
+        )
+        if (cursorScreenRotDeg != 0f) {
+            canvas.rotate(cursorScreenRotDeg)
         }
         canvas.drawCircle(0f, 0f, 20f, markerHaloPaint)
         canvas.drawPath(bikeCursorPath, markerPaint)

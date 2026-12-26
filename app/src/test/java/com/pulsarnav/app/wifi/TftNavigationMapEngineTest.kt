@@ -909,4 +909,24 @@ class TftNavigationMapEngineTest {
         assertEquals(12.905, TftMapMathAndParser.computeRouteCut(plan, 500.0)!!.cutLat, 1e-6)
         assertEquals(12.91, TftMapMathAndParser.computeRouteCut(plan, 2000.0)!!.cutLat, 1e-6)
     }
+
+    @Test
+    fun computeCursorScreenRotationDeg_keepsArrowForwardInHeadingUpAndAlignedInNorthUp() {
+        for (heading in listOf(0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f, -90f, 450f, Float.NaN, Float.POSITIVE_INFINITY)) {
+            assertEquals(
+                "Heading-Up arrow must always point straight UP (0°)",
+                0f,
+                TftMapMathAndParser.computeCursorScreenRotationDeg(rotateMapByHeading = true, cursorBearingDeg = heading),
+                0.001f
+            )
+        }
+        assertEquals(0f, TftMapMathAndParser.computeCursorScreenRotationDeg(false, 0f), 0.001f)
+        assertEquals(45f, TftMapMathAndParser.computeCursorScreenRotationDeg(false, 45f), 0.001f)
+        assertEquals(90f, TftMapMathAndParser.computeCursorScreenRotationDeg(false, 90f), 0.001f)
+        assertEquals(180f, TftMapMathAndParser.computeCursorScreenRotationDeg(false, 180f), 0.001f)
+        assertEquals(270f, TftMapMathAndParser.computeCursorScreenRotationDeg(false, 270f), 0.001f)
+        assertEquals(270f, TftMapMathAndParser.computeCursorScreenRotationDeg(false, -90f), 0.001f)
+        assertEquals(90f, TftMapMathAndParser.computeCursorScreenRotationDeg(false, 450f), 0.001f)
+        assertEquals(0f, TftMapMathAndParser.computeCursorScreenRotationDeg(false, Float.NaN), 0.001f)
+    }
 }
