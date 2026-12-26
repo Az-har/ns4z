@@ -366,12 +366,19 @@ object ManeuverMatcher {
 
         return when {
             n.contains("destination") -> Maneuver.DESTINATION_REACHED
-            n.contains("u_turn") -> if (right) Maneuver.U_TURN_RIGHT else Maneuver.U_TURN_LEFT
+            n.contains("u_turn") -> when {
+                right && !left -> Maneuver.U_TURN_RIGHT
+                left && !right -> Maneuver.U_TURN_LEFT
+                // Google Maps roundabout U-turns encode direction via cw (LHT right) vs ccw (RHT left).
+                n.contains("ccw") -> Maneuver.U_TURN_LEFT
+                else -> Maneuver.U_TURN_RIGHT
+            }
             n.contains("roundabout") -> when {
                 left && !right -> Maneuver.ROUNDABOUT_LEFT
                 right && !left -> Maneuver.ROUNDABOUT_RIGHT
-                n.contains("ccw") -> Maneuver.ROUNDABOUT_LEFT
-                else -> Maneuver.ROUNDABOUT_RIGHT
+                // Matches Bajaj Ride Connect 1.11.80 TbtNavFrame.mapGoogleManeuver: CW -> ROUNDABOUT_LEFT (85), CCW -> ROUNDABOUT_RIGHT (78).
+                n.contains("ccw") -> Maneuver.ROUNDABOUT_RIGHT
+                else -> Maneuver.ROUNDABOUT_LEFT
             }
             n.contains("sharp") -> if (right) Maneuver.TURN_SHARP_RIGHT else Maneuver.TURN_SHARP_LEFT
             n.contains("slight") -> if (right) Maneuver.TURN_SLIGHT_RIGHT else Maneuver.TURN_SLIGHT_LEFT

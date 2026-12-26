@@ -194,4 +194,44 @@ class GoogleMapsNotificationParserTest {
         assertEquals(Maneuver.STRAIGHT, noDistHeadToward.maneuver)
         assertEquals("", noDistHeadToward.rawDistanceText)
     }
+
+    @Test
+    fun parse_uTurnAndRoundaboutCwCcwMatchOemBajajMapping() {
+        val ambiguousUTurn = GoogleMapsNotificationParser.parse(
+            title = "150 m",
+            text = "Make a U-turn",
+            subtext = "3 km • 7 min"
+        )
+        assertEquals(Maneuver.U_TURN_RIGHT, ambiguousUTurn?.maneuver)
+
+        val spaceUTurnOnLeftSt = GoogleMapsNotificationParser.parse(
+            title = "150 m",
+            text = "Make a U turn onto Left Bank Rd",
+            subtext = "3 km • 7 min"
+        )
+        assertEquals(Maneuver.U_TURN_RIGHT, spaceUTurnOnLeftSt?.maneuver)
+
+        val explicitLeftUTurn = GoogleMapsNotificationParser.parse(
+            title = "100 m",
+            text = "Make a left U-turn",
+            subtext = "2 km • 5 min"
+        )
+        assertEquals(Maneuver.U_TURN_LEFT, explicitLeftUTurn?.maneuver)
+
+        val explicitRightUTurn = GoogleMapsNotificationParser.parse(
+            title = "100 m",
+            text = "Make a U-turn right at Junction",
+            subtext = "2 km • 5 min"
+        )
+        assertEquals(Maneuver.U_TURN_RIGHT, explicitRightUTurn?.maneuver)
+
+        assertEquals(Maneuver.ROUNDABOUT_LEFT, ManeuverMatcher.maneuverFor("maneuver_roundabout_enter_and_exit_cw"))
+        assertEquals(Maneuver.ROUNDABOUT_RIGHT, ManeuverMatcher.maneuverFor("maneuver_roundabout_enter_and_exit_ccw"))
+        assertEquals(Maneuver.ROUNDABOUT_LEFT, ManeuverMatcher.maneuverFor("maneuver_roundabout_enter_and_exit_cw_straight"))
+        assertEquals(Maneuver.ROUNDABOUT_RIGHT, ManeuverMatcher.maneuverFor("maneuver_roundabout_enter_and_exit_ccw_straight"))
+        assertEquals(Maneuver.U_TURN_RIGHT, ManeuverMatcher.maneuverFor("maneuver_roundabout_enter_and_exit_cw_u_turn"))
+        assertEquals(Maneuver.U_TURN_LEFT, ManeuverMatcher.maneuverFor("maneuver_roundabout_enter_and_exit_ccw_u_turn"))
+        assertEquals(Maneuver.U_TURN_LEFT, ManeuverMatcher.maneuverFor("maneuver_u_turn_left"))
+        assertEquals(Maneuver.U_TURN_RIGHT, ManeuverMatcher.maneuverFor("maneuver_u_turn_right"))
+    }
 }

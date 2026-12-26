@@ -28,6 +28,7 @@ object GoogleMapsNotificationParser {
     private val ROUNDABOUT_RIGHT_REGEX = Regex("(?i)\\b(?:turn\\s+right|keep\\s+right|bear\\s+right|exit\\s+right|go\\s+right|sharp\\s+right|slight\\s+right)\\b")
     private val SHARP_LEFT_REGEX = Regex("(?i)\\b(?:sharp(?:ly)?\\s+(?:turn\\s+|keep\\s+)?left|turn\\s+(?:sharply\\s+)?left\\s+sharply|sharp-left)\\b")
     private val SHARP_RIGHT_REGEX = Regex("(?i)\\b(?:sharp(?:ly)?\\s+(?:turn\\s+|keep\\s+)?right|turn\\s+(?:sharply\\s+)?right\\s+sharply|sharp-right)\\b")
+    private val U_TURN_REGEX = Regex("(?i)\\bu[-\\s]?turn\\b")
     private val ROUNDABOUT_LEFT_WORD_REGEX = Regex("(?i)\\bleft\\b")
     private val ROUNDABOUT_RIGHT_WORD_REGEX = Regex("(?i)\\bright\\b")
     private val COMMA_THOUSANDS_REGEX = Regex("\\d{1,3}(,\\d{3})+(?:\\.\\d+)?")
@@ -112,21 +113,30 @@ object GoogleMapsNotificationParser {
             ?: classifyFromText(sText.lowercase(), parsedStepDist)
             ?: classifyFromText(instructionContent, parsedStepDist)
         var classifiedManeuver = textResult?.maneuver
+        var directionExplicit = textResult?.directionExplicit ?: false
         var roundaboutExit = textResult?.roundaboutExit ?: 0
         if (roundaboutExit == 0 && (classifiedManeuver == Maneuver.ROUNDABOUT_LEFT || classifiedManeuver == Maneuver.ROUNDABOUT_RIGHT)) {
             roundaboutExit = parseRoundaboutExit(instructionContent)
         }
 
-        if (iconObj != null && (classifiedManeuver == null ||
+        val canRefineWithIcon = classifiedManeuver == null ||
+            (!directionExplicit && (
+                classifiedManeuver == Maneuver.U_TURN_LEFT ||
+                    classifiedManeuver == Maneuver.U_TURN_RIGHT ||
                     classifiedManeuver == Maneuver.ROUNDABOUT_LEFT ||
-                    classifiedManeuver == Maneuver.ROUNDABOUT_RIGHT)
-        ) {
+                    classifiedManeuver == Maneuver.ROUNDABOUT_RIGHT
+                ))
+        if (iconObj != null && canRefineWithIcon) {
             val match = ManeuverMatcher.match(iconObj)
             if (match != null && match.score >= 0.60) {
                 if (classifiedManeuver == null) {
                     classifiedManeuver = match.maneuver
                     if (classifiedManeuver == Maneuver.ROUNDABOUT_LEFT || classifiedManeuver == Maneuver.ROUNDABOUT_RIGHT) {
                         roundaboutExit = parseRoundaboutExit(instructionContent)
+                    }
+                } else if (classifiedManeuver == Maneuver.U_TURN_LEFT || classifiedManeuver == Maneuver.U_TURN_RIGHT) {
+                    if (match.maneuver == Maneuver.U_TURN_LEFT || match.maneuver == Maneuver.U_TURN_RIGHT) {
+                        classifiedManeuver = match.maneuver
                     }
                 } else if ((match.maneuver == Maneuver.ROUNDABOUT_LEFT || match.maneuver == Maneuver.ROUNDABOUT_RIGHT) &&
                     !ROUNDABOUT_LEFT_REGEX.containsMatchIn(instructionContent) &&
@@ -188,7 +198,11 @@ object GoogleMapsNotificationParser {
         )
     }
 
-    private data class ManeuverResult(val maneuver: Maneuver, val roundaboutExit: Int = 0)
+    private data class ManeuverResult(
+        val maneuver: Maneuver,
+        val roundaboutExit: Int = 0,
+        val directionExplicit: Boolean = true
+    )
 
     private val ROUNDABOUT_EXIT_REGEX = Pattern.compile(
         "(?i)(?:take\\s+(?:the\\s+)?)?(\\d+)(?:st|nd|rd|th)?\\s+exit|(?:take\\s+)?exit\\s+(\\d+)|roundabout.*exit\\s*(\\d+)|leave.*roundabout.*(\\d+)",
@@ -235,7 +249,7 @@ object GoogleMapsNotificationParser {
                 s.contains("slight") || s.contains("sharp") ||
                 s.contains("fork") || s.contains("ramp") ||
                 s.contains("roundabout") || s.contains("rotary") ||
-                s.contains("u-turn") || s.contains("uturn") ||
+                U_TURN_REGEX.containsMatchIn(s) ||
                 s.contains("head toward")
 
         val isArrivalKeyword = s == "destination" || s.contains("your destination") ||
@@ -250,20 +264,23 @@ object GoogleMapsNotificationParser {
         if (isRoundabout) {
             val exit = parseRoundaboutExit(s)
             val preDestClause = s.substringBefore(" onto ").substringBefore(" toward ")
+            val hasExplicitLeft = ROUNDABOUT_LEFT_REGEX.containsMatchIn(s) || ROUNDABOUT_LEFT_WORD_REGEX.containsMatchIn(preDestClause)
+            val hasExplicitRight = ROUNDABOUT_RIGHT_REGEX.containsMatchIn(s) || ROUNDABOUT_RIGHT_WORD_REGEX.containsMatchIn(preDestClause)
             val m = when {
-                ROUNDABOUT_LEFT_REGEX.containsMatchIn(s) || ROUNDABOUT_LEFT_WORD_REGEX.containsMatchIn(preDestClause) -> Maneuver.ROUNDABOUT_LEFT
-                ROUNDABOUT_RIGHT_REGEX.containsMatchIn(s) || ROUNDABOUT_RIGHT_WORD_REGEX.containsMatchIn(preDestClause) -> Maneuver.ROUNDABOUT_RIGHT
+                hasExplicitLeft -> Maneuver.ROUNDABOUT_LEFT
+                hasExplicitRight -> Maneuver.ROUNDABOUT_RIGHT
                 else -> Maneuver.ROUNDABOUT_RIGHT
             }
-            return ManeuverResult(m, exit)
+            return ManeuverResult(m, exit, directionExplicit = hasExplicitLeft || hasExplicitRight)
         }
 
+        val hasUTurn = U_TURN_REGEX.containsMatchIn(s)
         val hasDirection = s.contains("turn left") || s.contains("turn right") ||
                 s.contains("left onto") || s.contains("right onto") ||
                 s.contains("keep left") || s.contains("keep right") ||
                 s.contains("slight") || s.contains("sharp") ||
                 s.contains("fork") || s.contains("merge") ||
-                s.contains("u-turn") || s.contains("uturn") ||
+                hasUTurn ||
                 s.contains("head toward") ||
                 s.contains("ramp") || s.contains("head north") ||
                 s.contains("head south") || s.contains("head east") ||
@@ -277,10 +294,17 @@ object GoogleMapsNotificationParser {
 
         if (!hasDirection) return null
 
+        if (hasUTurn) {
+            val preDestClause = s.substringBefore(" onto ").substringBefore(" toward ").substringBefore(" at ")
+            val hasLeft = ROUNDABOUT_LEFT_WORD_REGEX.containsMatchIn(preDestClause)
+            val hasRight = ROUNDABOUT_RIGHT_WORD_REGEX.containsMatchIn(preDestClause)
+            // Default ambiguous U-turns ("Make a U-turn") to U_TURN_RIGHT (80), matching TftNavigationMapEngine
+            // and left-hand traffic clockwise U-turns; icon matcher refines when Google Maps provides the bitmap.
+            val uTurnManeuver = if (hasLeft && !hasRight) Maneuver.U_TURN_LEFT else Maneuver.U_TURN_RIGHT
+            return ManeuverResult(uTurnManeuver, 0, directionExplicit = hasLeft xor hasRight)
+        }
+
         val m = when {
-            s.contains("u-turn") || s.contains("uturn") -> {
-                if (s.contains("right")) Maneuver.U_TURN_RIGHT else Maneuver.U_TURN_LEFT
-            }
             SHARP_LEFT_REGEX.containsMatchIn(s) -> Maneuver.TURN_SHARP_LEFT
             SHARP_RIGHT_REGEX.containsMatchIn(s) -> Maneuver.TURN_SHARP_RIGHT
             s.contains("slight left") || s.contains("bear left") -> Maneuver.TURN_SLIGHT_LEFT

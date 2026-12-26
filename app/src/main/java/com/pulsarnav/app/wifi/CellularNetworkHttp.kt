@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicReference
  */
 object CellularNetworkHttp {
 
-    const val USER_AGENT = "NS4Z-Android/1.4.7 (https://github.com/Az-har/ns4z)"
+    const val USER_AGENT = "NS4Z-Android/1.4.8 (https://github.com/Az-har/ns4z)"
 
     @Volatile
     private var cachedCellularNetwork: Network? = null
