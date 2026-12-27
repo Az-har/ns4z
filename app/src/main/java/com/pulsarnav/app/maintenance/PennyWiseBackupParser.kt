@@ -1,6 +1,7 @@
 package com.pulsarnav.app.maintenance
 
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStream
@@ -504,6 +505,44 @@ object PennyWiseBackupParser {
     fun isValidPennyWiseEntryId(entryId: String?): Boolean {
         if (entryId.isNullOrBlank()) return false
         return VALID_ENTRY_ID_REGEX.matches(entryId)
+    }
+
+    private const val MAX_FORMAT_SNIFF_BYTES = (16 * 1024) - 1
+
+    internal fun detectIsCsvFormat(
+        displayName: String,
+        mimeType: String?,
+        stream: BufferedInputStream
+    ): Boolean {
+        val lowerName = displayName.lowercase(Locale.US)
+        if (lowerName.endsWith(".csv")) return true
+        if (lowerName.endsWith(".pennywisebackup") || lowerName.endsWith(".json")) return false
+        if (mimeType != null && mimeType.contains("csv", ignoreCase = true)) return true
+        // Sniff first non-BOM/non-whitespace byte within mark limit so reset() always restores offset 0
+        stream.mark(16 * 1024)
+        return try {
+            var readCount = 0
+            fun readBounded(): Int {
+                if (readCount >= MAX_FORMAT_SNIFF_BYTES) return -2
+                readCount++
+                return stream.read()
+            }
+            var b = readBounded()
+            if (b == 0xEF) {
+                val b2 = readBounded()
+                val b3 = readBounded()
+                b = if (b2 == 0xBB && b3 == 0xBF) readBounded() else 0xEF
+            }
+            while (b in 0..32) {
+                b = readBounded()
+            }
+            // -2 means sniff limit reached on pure whitespace; leave as JSON so parser evaluates from offset 0
+            b != '{'.code && b >= 0
+        } finally {
+            try {
+                stream.reset()
+            } catch (_: Exception) {}
+        }
     }
 
     private fun isEncryptedFormatLabel(value: String?): Boolean {

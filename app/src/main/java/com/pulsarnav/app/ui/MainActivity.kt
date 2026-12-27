@@ -254,6 +254,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private var lastPennyWiseManualFileUri: Uri? = null
+
+    private val pennyWiseFilePicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        uri?.let { fileUri ->
+            importPennyWiseFile(fileUri)
+        }
+    }
+
     private val tftScreenCaptureLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -1281,6 +1291,8 @@ class MainActivity : AppCompatActivity() {
         registerPressScale(binding.tabFuel.btnFindPumps, pressedScale = 0.95f)
         registerPressScale(binding.tabFuel.btnPennyWisePickFolder, pressedScale = 0.95f)
         registerPressScale(binding.tabFuel.btnPennyWiseSyncNow, pressedScale = 0.95f)
+        registerPressScale(binding.tabFuel.btnPennyWisePullFile, pressedScale = 0.95f)
+        registerPressScale(binding.tabFuel.btnPennyWiseDiag, pressedScale = 0.95f)
 
         // Care & Service tab primary actions
         registerPressScale(binding.tabSupport.cardServiceHistory, pressedScale = 0.98f)
@@ -1300,6 +1312,8 @@ class MainActivity : AppCompatActivity() {
         registerPressScale(binding.tabSettings.btnModeLight, pressedScale = 0.95f)
         registerPressScale(binding.tabSettings.btnNavChooseGmaps, pressedScale = 0.95f)
         registerPressScale(binding.tabSettings.btnNavChooseWaze, pressedScale = 0.95f)
+        registerPressScale(binding.tabSettings.labsTftDebug.btnRunSelfTests, pressedScale = 0.95f)
+        registerPressScale(binding.tabSettings.labsTftDebug.btnLabPennyWiseDiag, pressedScale = 0.95f)
     }
 
     private fun updateDockAndHeaderForTab(targetView: View, animate: Boolean = false) {
@@ -2264,19 +2278,17 @@ class MainActivity : AppCompatActivity() {
                 val act = activityRef.get() ?: return@syncNowAsync
                 act.runOnUiThread {
                     if (act.isFinishing || act.isDestroyed) return@runOnUiThread
-                    val msg = when (outcome) {
-                        is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Imported ->
-                            if (outcome.count > 0) "Synced +${outcome.count} fuel ${if (outcome.count == 1) "entry" else "entries"}"
-                            else "PennyWise fuel log is up to date"
-                        is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Baselined ->
-                            "Baseline set (${outcome.count} past entries skipped)"
-                        is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Failed -> outcome.reason
-                        com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.SkippedBusy -> "Sync already running..."
-                        else -> "Up to date"
-                    }
-                    act.showFeedback(msg, isAlert = outcome is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Failed)
+                    act.handlePennyWiseSyncOutcome(outcome, isManualFile = false)
                 }
             }
+        }
+        binding.tabFuel.btnPennyWisePullFile.setOnClickListener {
+            provideHapticFeedback()
+            launchPennyWiseFilePicker()
+        }
+        binding.tabFuel.btnPennyWiseDiag.setOnClickListener {
+            provideHapticFeedback()
+            showPennyWiseDiagnosticsDialog()
         }
         binding.tabFuel.switchPennyWiseImportPast.setOnCheckedChangeListener { _, isChecked ->
             if (isBindingPennyWiseToggle) return@setOnCheckedChangeListener
@@ -4155,6 +4167,12 @@ class MainActivity : AppCompatActivity() {
         binding.tabFuel.btnPennyWiseSyncNow.backgroundTintList = ColorStateList.valueOf(theme.surfaceColor)
         binding.tabFuel.btnPennyWiseSyncNow.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
         binding.tabFuel.btnPennyWiseSyncNow.setTextColor(theme.textPrimaryColor)
+        binding.tabFuel.btnPennyWisePullFile.backgroundTintList = ColorStateList.valueOf(theme.surfaceColor)
+        binding.tabFuel.btnPennyWisePullFile.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+        binding.tabFuel.btnPennyWisePullFile.setTextColor(theme.textPrimaryColor)
+        binding.tabFuel.btnPennyWiseDiag.backgroundTintList = ColorStateList.valueOf(theme.surfaceColor)
+        binding.tabFuel.btnPennyWiseDiag.strokeColor = ColorStateList.valueOf(theme.cardBorderColor)
+        binding.tabFuel.btnPennyWiseDiag.setTextColor(theme.textSecondaryColor)
 
         // Account Tab
         binding.tabSettings.ivProfileAvatar.imageTintList = ColorStateList.valueOf(theme.accentColor)
@@ -4236,7 +4254,8 @@ class MainActivity : AppCompatActivity() {
             binding.tabSettings.labsTftDebug.btnTftDbgRecenter, binding.tabSettings.labsTftDebug.btnTftDbgDaylight,
             binding.tabSettings.labsTftDebug.btnTftDbgMotion, binding.tabSettings.labsTftDebug.btnTftDbgHitboxes,
             binding.tabSettings.labsTftDebug.btnLogPauseResume, binding.tabSettings.labsTftDebug.btnLogCopy,
-            binding.tabSettings.labsTftDebug.btnLogShare, binding.tabSettings.labsTftDebug.btnLogClear
+            binding.tabSettings.labsTftDebug.btnLogShare, binding.tabSettings.labsTftDebug.btnLogClear,
+            binding.tabSettings.labsTftDebug.btnRunSelfTests, binding.tabSettings.labsTftDebug.btnLabPennyWiseDiag
         )
         for (btn in testButtons) {
             btn.backgroundTintList = ColorStateList.valueOf(theme.subtleColor)
@@ -6885,6 +6904,7 @@ class MainActivity : AppCompatActivity() {
             dbg.btnLogFilterWifi to DebugFilter.WIFI_NAV_V2,
             dbg.btnLogFilterCall to DebugFilter.TELEPHONY,
             dbg.btnLogFilterMaps to DebugFilter.MAPS,
+            dbg.btnLogFilterSync to DebugFilter.SYNC,
             dbg.btnLogFilterErr to DebugFilter.ERRORS
         )
         for ((btn, filter) in filterButtons) {
@@ -6932,6 +6952,16 @@ class MainActivity : AppCompatActivity() {
             DebugLogRepository.clear()
             renderDebugLogsUi(emptyList(), forceRender = true)
             showFeedback("Debug log buffer cleared")
+        }
+
+        dbg.btnRunSelfTests.setOnClickListener {
+            provideHapticFeedback()
+            showSelfTestSuiteDialog()
+        }
+
+        dbg.btnLabPennyWiseDiag.setOnClickListener {
+            provideHapticFeedback()
+            showPennyWiseDiagnosticsDialog()
         }
 
         suspend fun renderFrameIfVisible(
@@ -7313,6 +7343,7 @@ class MainActivity : AppCompatActivity() {
             dbg.btnLogFilterWifi to DebugFilter.WIFI_NAV_V2,
             dbg.btnLogFilterCall to DebugFilter.TELEPHONY,
             dbg.btnLogFilterMaps to DebugFilter.MAPS,
+            dbg.btnLogFilterSync to DebugFilter.SYNC,
             dbg.btnLogFilterErr to DebugFilter.ERRORS
         )
         for ((btn, filter) in chips) {
@@ -7379,6 +7410,176 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+    }
+
+    private fun importPennyWiseFile(fileUri: Uri) {
+        lastPennyWiseManualFileUri = fileUri
+        val activityRef = java.lang.ref.WeakReference(this)
+        pennyWiseSyncManager.importFromFileUri(fileUri) { outcome ->
+            val act = activityRef.get() ?: return@importFromFileUri
+            act.runOnUiThread {
+                if (act.isFinishing || act.isDestroyed) return@runOnUiThread
+                act.handlePennyWiseSyncOutcome(outcome, isManualFile = true)
+            }
+        }
+    }
+
+    private fun launchPennyWiseFilePicker() {
+        try {
+            pennyWiseFilePicker.launch(arrayOf("*/*"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            showFeedback("No file picker available on this device", isAlert = true)
+        }
+    }
+
+    private fun handlePennyWiseSyncOutcome(
+        outcome: com.pulsarnav.app.maintenance.PennyWiseSyncOutcome,
+        isManualFile: Boolean
+    ) {
+        when (outcome) {
+            is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Imported -> {
+                val msg = if (outcome.count > 0) {
+                    "Pulled +${outcome.count} fuel ${if (outcome.count == 1) "entry" else "entries"} (${outcome.matched} matched / ${outcome.scanned} tx)"
+                } else {
+                    val reasons = buildList {
+                        if (outcome.skippedExisting > 0) add("${outcome.skippedExisting} already logged")
+                        if (outcome.skippedSeen > 0) add("${outcome.skippedSeen} baselined/seen")
+                        if (outcome.skippedIgnored > 0) add("${outcome.skippedIgnored} ignored")
+                    }.joinToString(", ")
+                    if (outcome.matched == 0) {
+                        "No Petrol/Fuel tx found in ${outcome.scanned} scanned"
+                    } else if (reasons.isNotEmpty()) {
+                        "Up to date: ${outcome.matched} fuel matched ($reasons)"
+                    } else {
+                        "PennyWise fuel log is up to date"
+                    }
+                }
+                showFeedback(msg, isAlert = false)
+            }
+            is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Baselined -> {
+                showFeedback("Baseline set (${outcome.count} past fuel tx skipped)", isAlert = false)
+                if (isManualFile && outcome.count > 0 && !pennyWiseSyncManager.syncState.value.importPastEntries) {
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("Historical Fuel Entries Found")
+                        .setMessage("Found ${outcome.count} past Petrol/Fuel entries in ${outcome.fileName.ifBlank { "this backup" }}. Turn on 'Import past entries' to add them now, or keep them skipped so only future fills are logged.")
+                        .setPositiveButton("Import Past Now") { _, _ ->
+                            pennyWiseSyncManager.setImportPastEntries(true, triggerSync = false)
+                            val savedUri = lastPennyWiseManualFileUri
+                            if (savedUri != null) {
+                                importPennyWiseFile(savedUri)
+                            } else {
+                                launchPennyWiseFilePicker()
+                            }
+                        }
+                        .setNegativeButton("Keep Skipped", null)
+                        .show()
+                }
+            }
+            is com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.Failed -> {
+                showFeedback(outcome.reason, isAlert = true)
+            }
+            com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.SkippedBusy -> {
+                showFeedback("Sync already running...", isAlert = false)
+            }
+            com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.SkippedUnconfigured -> {
+                showFeedback("Pick a folder or tap Pull File", isAlert = false)
+            }
+            com.pulsarnav.app.maintenance.PennyWiseSyncOutcome.SkippedUnchanged -> {
+                showFeedback("Backup unchanged since last check", isAlert = false)
+            }
+        }
+    }
+
+    private fun buildMonospaceReportView(text: String): View {
+        val tv = TextView(this).apply {
+            this.text = text
+            typeface = android.graphics.Typeface.MONOSPACE
+            textSize = 11f
+            setTextColor(currentTheme.textPrimaryColor)
+            setTextIsSelectable(true)
+            val pad = dpToPx(16)
+            setPadding(pad, dpToPx(12), pad, dpToPx(12))
+        }
+        return androidx.core.widget.NestedScrollView(this).apply {
+            addView(tv)
+        }
+    }
+
+    private fun showPennyWiseDiagnosticsDialog() {
+        lifecycleScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                pennyWiseSyncManager.buildDiagnosticsReport()
+            }
+            if (isFinishing || isDestroyed) return@launch
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle("PennyWise Sync Diagnostics")
+                .setView(buildMonospaceReportView(report))
+                .setPositiveButton("Pull File") { _, _ ->
+                    launchPennyWiseFilePicker()
+                }
+                .setNeutralButton("Copy") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("PennyWise Sync Diagnostics", report))
+                    showFeedback("Sync diagnostics copied")
+                }
+                .setNegativeButton("Reset Cache") { _, _ ->
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle("Reset Sync Cache?")
+                        .setMessage("Clears last file signature, baseline flag, and seen IDs so the next Pull re-evaluates backups. Ignored IDs and existing Fuel Log entries are preserved.")
+                        .setPositiveButton("Reset") { _, _ ->
+                            pennyWiseSyncManager.resetSyncCache()
+                            showFeedback("Sync cache reset — tap Pull Now or Pull File")
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+                .show()
+        }
+    }
+
+    private fun showSelfTestSuiteDialog() {
+        lifecycleScope.launch {
+            val (checks, report) = withContext(Dispatchers.Default) {
+                val results = com.pulsarnav.app.debug.DiagnosticTestSuite.runCoreSelfTests()
+                val notifGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                val locGranted = ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+                val btConnectGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
+                val pwState = pennyWiseSyncManager.syncState.value
+                val envLines = listOf(
+                    "Version: NS4Z ${com.pulsarnav.app.BuildConfig.VERSION_NAME} (${com.pulsarnav.app.BuildConfig.VERSION_CODE})",
+                    "MAPS_API_KEY configured: ${com.pulsarnav.app.navigation.GoogleNavAvailability.isConfigured()}",
+                    "Notifications: $notifGranted • Listener: ${isNotificationAccessGranted()}",
+                    "Location: $locGranted • BT_CONNECT: $btConnectGranted",
+                    "PennyWise folder: ${pwState.isConfigured} (${pwState.folderLabel})",
+                    "BLE: ${bleManager.getDebugDiagnosticsSummary()}",
+                    "Wi-Fi TFT: ${TftWifiMirrorManager.getInstance(this@MainActivity).mirrorState.value.status.name}"
+                )
+                val passCount = results.count { it.passed }
+                val totalMs = results.sumOf { it.durationMs }
+                DebugLogRepository.sync("SelfTest", "$passCount/${results.size} PASSED (${totalMs}ms)")
+                for (r in results) {
+                    if (!r.passed) {
+                        DebugLogRepository.error("SelfTest", "FAIL ${r.id}: ${r.detail}")
+                    }
+                }
+                results to com.pulsarnav.app.debug.DiagnosticTestSuite.formatReport(results, envLines)
+            }
+            if (isFinishing || isDestroyed) return@launch
+            val passedCount = checks.count { it.passed }
+            MaterialAlertDialogBuilder(this@MainActivity)
+                .setTitle("Test Suite: $passedCount/${checks.size} Passed")
+                .setView(buildMonospaceReportView(report))
+                .setPositiveButton("Copy Report") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("NS4Z Test Suite Report", report))
+                    showFeedback("Test suite report copied")
+                }
+                .setNegativeButton("Close", null)
+                .show()
         }
     }
 
@@ -9142,9 +9343,17 @@ class MainActivity : AppCompatActivity() {
                         } else {
                             "Matches Petrol & Fuel"
                         }
-                        binding.tabFuel.tvPennyWiseSyncMeta.text = "${state.folderLabel} • $metaSuffix"
+                        val filePart = state.lastFileName.takeIf { it.isNotBlank() }?.let { " • $it" }.orEmpty()
+                        val countPart = if (state.lastScannedCount > 0 || state.lastMatchedCount > 0) {
+                            " (${state.lastScannedCount}tx/${state.lastMatchedCount}fuel/+${state.lastAddedCount})"
+                        } else {
+                            ""
+                        }
+                        setTextIfChanged(binding.tabFuel.tvPennyWiseSyncMeta, "${state.folderLabel} • $metaSuffix$filePart$countPart")
                         binding.tabFuel.btnPennyWiseSyncNow.isEnabled = !state.isSyncing
                         binding.tabFuel.btnPennyWiseSyncNow.alpha = if (state.isSyncing) 0.5f else 1.0f
+                        binding.tabFuel.btnPennyWisePullFile.isEnabled = !state.isSyncing
+                        binding.tabFuel.btnPennyWisePullFile.alpha = if (state.isSyncing) 0.5f else 1.0f
                         binding.tabFuel.btnPennyWisePickFolder.text = if (state.isConfigured) "Change Folder" else "Pick Folder"
                         isBindingPennyWiseToggle = true
                         try {

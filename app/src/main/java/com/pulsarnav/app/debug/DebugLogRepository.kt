@@ -20,6 +20,7 @@ enum class DebugCategory(val badge: String) {
     NAV_V2("NAV_V2"),
     TELEPHONY("CALL/SMS"),
     MAPS("MAPS"),
+    SYNC("SYNC"),
     ERROR("ERR")
 }
 
@@ -29,6 +30,7 @@ enum class DebugFilter(val label: String) {
     WIFI_NAV_V2("Wi-Fi / NAV_V2"),
     TELEPHONY("Calls & SMS"),
     MAPS("Maps"),
+    SYNC("Sync"),
     ERRORS("Errors")
 }
 
@@ -227,6 +229,10 @@ object DebugLogRepository {
         log(DebugCategory.MAPS, tag, summary, detail)
     }
 
+    fun sync(tag: String, summary: String, detail: String = "") {
+        log(DebugCategory.SYNC, tag, summary, detail)
+    }
+
     fun error(tag: String, summary: String, detail: String = "") {
         log(DebugCategory.ERROR, tag, summary, detail)
     }
@@ -256,6 +262,7 @@ object DebugLogRepository {
             }
             DebugFilter.TELEPHONY -> entries.filter { it.category == DebugCategory.TELEPHONY }
             DebugFilter.MAPS -> entries.filter { it.category == DebugCategory.MAPS }
+            DebugFilter.SYNC -> entries.filter { it.category == DebugCategory.SYNC }
             DebugFilter.ERRORS -> entries.filter { it.category == DebugCategory.ERROR }
         }
         val q = query.trim()

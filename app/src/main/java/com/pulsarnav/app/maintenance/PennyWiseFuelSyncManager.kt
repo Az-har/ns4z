@@ -12,11 +12,14 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.pulsarnav.app.R
 import com.pulsarnav.app.data.AppSettings
+import com.pulsarnav.app.debug.DebugCategory
+import com.pulsarnav.app.debug.DebugLogRepository
 import com.pulsarnav.app.receiver.PennyWiseFuelActionReceiver
 import com.pulsarnav.app.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -27,6 +30,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import java.io.BufferedInputStream
 import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 import java.time.Instant
@@ -42,14 +46,27 @@ data class PennyWiseSyncState(
     val importPastEntries: Boolean = false,
     val isSyncing: Boolean = false,
     val lastSyncMs: Long = 0L,
-    val statusMessage: String = "Pick your PennyWise backup folder to auto-log Petrol/Fuel refills"
+    val statusMessage: String = "Pick your PennyWise backup folder to auto-log Petrol/Fuel refills",
+    val lastFileName: String = "",
+    val lastScannedCount: Int = 0,
+    val lastMatchedCount: Int = 0,
+    val lastAddedCount: Int = 0
 ) {
     val isConfigured: Boolean get() = !folderUri.isNullOrBlank()
 }
 
 sealed class PennyWiseSyncOutcome {
-    data class Imported(val count: Int, val baselined: Int, val scanned: Int) : PennyWiseSyncOutcome()
-    data class Baselined(val count: Int, val scanned: Int) : PennyWiseSyncOutcome()
+    data class Imported(
+        val count: Int,
+        val baselined: Int,
+        val scanned: Int,
+        val matched: Int = count,
+        val skippedSeen: Int = 0,
+        val skippedIgnored: Int = 0,
+        val skippedExisting: Int = 0,
+        val fileName: String = ""
+    ) : PennyWiseSyncOutcome()
+    data class Baselined(val count: Int, val scanned: Int, val fileName: String = "") : PennyWiseSyncOutcome()
     data object SkippedUnchanged : PennyWiseSyncOutcome()
     data object SkippedUnconfigured : PennyWiseSyncOutcome()
     data object SkippedBusy : PennyWiseSyncOutcome()
@@ -74,6 +91,32 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
     private val _syncState = MutableStateFlow(loadState())
     val syncState: StateFlow<PennyWiseSyncState> = _syncState.asStateFlow()
 
+    internal data class FolderEntry(
+        val documentId: String,
+        val displayName: String,
+        val lastModified: Long,
+        val sizeBytes: Long,
+        val isDirectory: Boolean
+    )
+
+    internal data class BackupFileCandidate(
+        val documentId: String,
+        val displayName: String,
+        val lastModified: Long,
+        val sizeBytes: Long,
+        val isCsv: Boolean
+    )
+
+    internal data class FolderScanResult(
+        val latest: BackupFileCandidate?,
+        val dirsScanned: Int,
+        val filesSeen: Int,
+        val candidatesFound: Int,
+        val zeroByteSkipped: Int,
+        val unreadableDirs: Int,
+        val capped: Boolean
+    )
+
     companion object {
         private const val TAG = "PennyWiseFuelSync"
         private const val PREFS_NAME = "pulsarnav_pennywise_sync"
@@ -87,6 +130,181 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         private const val KEY_IMPORT_PAST = "import_past_entries"
         private const val KEY_LAST_SYNC_MS = "last_sync_ms"
         private const val KEY_LAST_STATUS = "last_status_message"
+        private const val KEY_LAST_FILE_NAME = "last_file_name"
+        private const val KEY_LAST_SCANNED = "last_scanned_count"
+        private const val KEY_LAST_MATCHED = "last_matched_count"
+        private const val KEY_LAST_ADDED = "last_added_count"
+        private const val MAX_SCAN_DEPTH = 2
+        private const val MAX_SCAN_DIRS = 64
+        private const val MAX_SCAN_ENTRIES = 2000
+
+        private data class ScanNode(val dirId: String, val depth: Int, val isPreferred: Boolean)
+
+        internal fun runExclusiveWithPendingResync(
+            mutex: Mutex,
+            pendingForceResync: AtomicBoolean,
+            queueOnBusy: Boolean,
+            primaryControlsReturn: Boolean,
+            onBusy: () -> Unit,
+            onRunPrimary: () -> PennyWiseSyncOutcome,
+            onDrainForceResync: () -> PennyWiseSyncOutcome,
+            onFinishUnlock: () -> Unit
+        ): PennyWiseSyncOutcome {
+            if (!mutex.tryLock()) {
+                if (queueOnBusy) pendingForceResync.set(true)
+                onBusy()
+                return PennyWiseSyncOutcome.SkippedBusy
+            }
+            var hasRunPrimary = false
+            var primaryOutcome: PennyWiseSyncOutcome = PennyWiseSyncOutcome.SkippedBusy
+            var lastOutcome: PennyWiseSyncOutcome = PennyWiseSyncOutcome.SkippedBusy
+            while (true) {
+                try {
+                    if (!hasRunPrimary) {
+                        if (queueOnBusy) pendingForceResync.set(false)
+                        primaryOutcome = onRunPrimary()
+                        lastOutcome = primaryOutcome
+                        hasRunPrimary = true
+                    }
+                    while (pendingForceResync.getAndSet(false)) {
+                        lastOutcome = onDrainForceResync()
+                    }
+                } finally {
+                    try {
+                        onFinishUnlock()
+                    } finally {
+                        mutex.unlock()
+                    }
+                }
+                // Re-check after unlock to close the TOCTOU window between getAndSet(false) and unlock()
+                if (!pendingForceResync.get() || !mutex.tryLock()) {
+                    break
+                }
+            }
+            return if (primaryControlsReturn) primaryOutcome else lastOutcome
+        }
+
+        internal fun scanDirectoryTree(
+            rootId: String,
+            maxDepth: Int = MAX_SCAN_DEPTH,
+            maxDirs: Int = MAX_SCAN_DIRS,
+            maxEntries: Int = MAX_SCAN_ENTRIES,
+            listChildren: (dirId: String) -> List<FolderEntry>
+        ): FolderScanResult {
+            val queue = ArrayDeque<ScanNode>()
+            val visitedDirs = HashSet<String>()
+            queue.add(ScanNode(rootId, 0, isPreferred = false))
+            visitedDirs.add(rootId)
+
+            var newest: BackupFileCandidate? = null
+            var dirsScanned = 0
+            var nonPreferredFilesSeen = 0
+            var preferredFilesSeen = 0
+            var candidatesFound = 0
+            var zeroByteSkipped = 0
+            var unreadableDirs = 0
+            var capped = false
+
+            while (queue.isNotEmpty()) {
+                if (dirsScanned >= maxDirs) {
+                    capped = true
+                    break
+                }
+                val node = queue.removeFirst()
+                if (!node.isPreferred && nonPreferredFilesSeen >= maxEntries) {
+                    capped = true
+                    continue
+                }
+                val children = try {
+                    listChildren(node.dirId)
+                } catch (e: Exception) {
+                    // Fail loudly only on root; skip unreadable nested folders (e.g. Android/data inside Download)
+                    if (node.depth == 0) throw e
+                    unreadableDirs++
+                    continue
+                }
+                dirsScanned++
+
+                for (entry in children) {
+                    if (entry.isDirectory) {
+                        if (node.depth < maxDepth && entry.documentId !in visitedDirs) {
+                            val isPreferred = node.isPreferred || entry.displayName.contains("pennywise", ignoreCase = true)
+                            val childNode = ScanNode(entry.documentId, node.depth + 1, isPreferred)
+                            if (visitedDirs.size < maxDirs) {
+                                visitedDirs.add(entry.documentId)
+                                if (isPreferred) queue.addFirst(childNode) else queue.addLast(childNode)
+                            } else if (isPreferred && queue.isNotEmpty() && !queue.last().isPreferred) {
+                                // Prevent unrelated folders (e.g. Telegram/WhatsApp) from starving Download/PennyWise
+                                visitedDirs.remove(queue.removeLast().dirId)
+                                visitedDirs.add(entry.documentId)
+                                queue.addFirst(childNode)
+                                capped = true
+                            } else {
+                                capped = true
+                            }
+                        }
+                        continue
+                    }
+
+                    if (node.isPreferred) {
+                        if (preferredFilesSeen >= maxEntries) {
+                            capped = true
+                            continue
+                        }
+                        preferredFilesSeen++
+                    } else {
+                        if (nonPreferredFilesSeen >= maxEntries) {
+                            capped = true
+                            continue
+                        }
+                        nonPreferredFilesSeen++
+                    }
+                    val lowerName = entry.displayName.lowercase(Locale.US)
+                    val isBackup = lowerName.endsWith(".pennywisebackup")
+                    val isCsv = !isBackup && lowerName.endsWith(".csv")
+                    if (!isBackup && !isCsv) continue
+
+                    // Skip confirmed 0-byte files so an in-progress empty file does not mask the previous valid backup
+                    if (entry.sizeBytes == 0L) {
+                        zeroByteSkipped++
+                        continue
+                    }
+
+                    candidatesFound++
+                    val candidate = BackupFileCandidate(
+                        documentId = entry.documentId,
+                        displayName = entry.displayName,
+                        lastModified = entry.lastModified,
+                        sizeBytes = entry.sizeBytes,
+                        isCsv = isCsv
+                    )
+                    val current = newest
+                    if (current == null || isCandidateNewer(candidate, current)) {
+                        newest = candidate
+                    }
+                }
+            }
+            return FolderScanResult(
+                latest = newest,
+                dirsScanned = dirsScanned,
+                filesSeen = nonPreferredFilesSeen + preferredFilesSeen,
+                candidatesFound = candidatesFound,
+                zeroByteSkipped = zeroByteSkipped,
+                unreadableDirs = unreadableDirs,
+                capped = capped
+            )
+        }
+
+        internal fun isCandidateNewer(candidate: BackupFileCandidate, current: BackupFileCandidate): Boolean {
+            if (candidate.lastModified != current.lastModified) {
+                return candidate.lastModified > current.lastModified
+            }
+            // On equal timestamp, prefer native .pennywisebackup over .csv
+            if (candidate.isCsv != current.isCsv) {
+                return !candidate.isCsv
+            }
+            return candidate.displayName.lowercase(Locale.US) > current.displayName.lowercase(Locale.US)
+        }
 
         const val CHANNEL_ID = "pulsarnav_pennywise_fuel"
         private const val NOTIF_GROUP_KEY = "pulsarnav_pennywise_fuel_group"
@@ -122,6 +340,11 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
                 .putString(KEY_FOLDER_URI, treeUri.toString())
                 .putString(KEY_FOLDER_LABEL, label)
                 .remove(KEY_LAST_SIGNATURE)
+                .remove(KEY_LAST_SYNC_MS)
+                .remove(KEY_LAST_FILE_NAME)
+                .remove(KEY_LAST_SCANNED)
+                .remove(KEY_LAST_MATCHED)
+                .remove(KEY_LAST_ADDED)
                 .putBoolean(KEY_BASELINE_DONE, false)
                 .putString(KEY_LAST_STATUS, "Folder linked — scanning latest backup...")
                 .apply()
@@ -130,7 +353,7 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         syncNowAsync(force = true)
     }
 
-    fun setImportPastEntries(enabled: Boolean) {
+    fun setImportPastEntries(enabled: Boolean, triggerSync: Boolean = true) {
         configGeneration.incrementAndGet()
         synchronized(this) {
             val editor = prefs.edit().putBoolean(KEY_IMPORT_PAST, enabled)
@@ -138,7 +361,7 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
             editor.apply()
         }
         _syncState.value = loadState()
-        if (enabled && hasFolderConfigured()) {
+        if (enabled && triggerSync && hasFolderConfigured()) {
             syncNowAsync(force = true)
         }
     }
@@ -159,7 +382,16 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
 
     fun syncIfDueAsync() {
         scope.launch {
-            if (!hasFolderConfigured()) return@launch
+            if (!hasFolderConfigured()) {
+                DebugLogRepository.logRateLimited(
+                    key = "pw_no_folder",
+                    minIntervalMs = 300_000L,
+                    category = DebugCategory.SYNC,
+                    tag = "PennyWise",
+                    summary = "Auto-sync skipped (no folder configured)"
+                )
+                return@launch
+            }
             syncInternal(force = false)
         }
     }
@@ -171,50 +403,302 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         }
     }
 
-    private fun syncInternal(force: Boolean): PennyWiseSyncOutcome {
-        if (!syncMutex.tryLock()) {
-            if (force) pendingForceResync.set(true)
-            return PennyWiseSyncOutcome.SkippedBusy
+    fun importFromFileUri(fileUri: Uri, onComplete: ((PennyWiseSyncOutcome) -> Unit)? = null) {
+        scope.launch {
+            val outcome = runExclusiveWithPendingResync(
+                mutex = syncMutex,
+                pendingForceResync = pendingForceResync,
+                queueOnBusy = false,
+                primaryControlsReturn = true,
+                onBusy = {
+                    DebugLogRepository.sync("PennyWise", "Manual file pull skipped (sync already running)")
+                },
+                onRunPrimary = { runSingleFileImport(fileUri, configGeneration.get()) },
+                onDrainForceResync = { runSingleSync(force = true, generation = configGeneration.get()) },
+                onFinishUnlock = {
+                    if (_syncState.value.isSyncing) {
+                        updateStatus(isSyncing = false, message = _syncState.value.statusMessage)
+                    }
+                }
+            )
+            onComplete?.invoke(outcome)
         }
-        var currentForce = force
-        var lastOutcome: PennyWiseSyncOutcome = PennyWiseSyncOutcome.SkippedBusy
-        try {
-            do {
-                pendingForceResync.set(false)
-                val gen = configGeneration.get()
-                lastOutcome = runSingleSync(force = currentForce, generation = gen)
-                currentForce = true
-            } while (pendingForceResync.getAndSet(false))
-            return lastOutcome
-        } finally {
-            if (_syncState.value.isSyncing) {
-                updateStatus(isSyncing = false, message = _syncState.value.statusMessage)
+    }
+
+    fun resetSyncCache() {
+        configGeneration.incrementAndGet()
+        synchronized(this) {
+            prefs.edit()
+                .remove(KEY_LAST_SIGNATURE)
+                .remove(KEY_LAST_SYNC_MS)
+                .remove(KEY_LAST_FILE_NAME)
+                .remove(KEY_LAST_SCANNED)
+                .remove(KEY_LAST_MATCHED)
+                .remove(KEY_LAST_ADDED)
+                .putBoolean(KEY_BASELINE_DONE, false)
+                .remove(KEY_SEEN_IDS)
+                .putString(KEY_LAST_STATUS, "Sync cache reset — tap Pull Now or Pull File")
+                .apply()
+        }
+        _syncState.value = loadState()
+        DebugLogRepository.sync("PennyWise", "Sync cache reset (baseline/seen/signature cleared; ignored IDs & fuel log kept)")
+    }
+
+    fun buildDiagnosticsReport(): String {
+        val uriRaw = prefs.getString(KEY_FOLDER_URI, null)?.takeIf { it.isNotBlank() }
+        val label = prefs.getString(KEY_FOLDER_LABEL, null) ?: "No folder selected"
+        val baselineDone = prefs.getBoolean(KEY_BASELINE_DONE, false)
+        val seenCount = prefs.getStringSet(KEY_SEEN_IDS, emptySet())?.size ?: 0
+        val ignoredCount = prefs.getStringSet(KEY_IGNORED_IDS, emptySet())?.size ?: 0
+        val importPast = prefs.getBoolean(KEY_IMPORT_PAST, false)
+        val lastSig = prefs.getString(KEY_LAST_SIGNATURE, null)
+        val lastSyncMs = prefs.getLong(KEY_LAST_SYNC_MS, 0L)
+        val lastStatus = prefs.getString(KEY_LAST_STATUS, null) ?: "Never synced"
+        val lastFile = prefs.getString(KEY_LAST_FILE_NAME, null).orEmpty()
+        val lastScanned = prefs.getInt(KEY_LAST_SCANNED, 0)
+        val lastMatched = prefs.getInt(KEY_LAST_MATCHED, 0)
+        val lastAdded = prefs.getInt(KEY_LAST_ADDED, 0)
+        val appSettings = AppSettings.getInstance(context)
+        val expectedCurrency = if (appSettings.currentCurrencySymbol == "₹") "INR" else "ALL"
+        val hasPersistedRead = if (uriRaw != null) {
+            try {
+                val parsed = Uri.parse(uriRaw)
+                context.contentResolver.persistedUriPermissions.any {
+                    it.uri == parsed && it.isReadPermission
+                }
+            } catch (_: Exception) {
+                false
             }
-            syncMutex.unlock()
+        } else {
+            false
         }
+        val scanLine = if (uriRaw == null) {
+            "not configured"
+        } else {
+            try {
+                val scan = scanBackupFolder(Uri.parse(uriRaw))
+                val newestInfo = scan.latest?.let { c ->
+                    val ageMin = if (c.lastModified > 0L) ((System.currentTimeMillis() - c.lastModified) / 60_000L).coerceAtLeast(0L) else -1L
+                    "newest=${c.displayName} (${c.sizeBytes}B, age=${if (ageMin >= 0) "${ageMin}m" else "unknown"}, csv=${c.isCsv})"
+                } ?: "newest=NONE"
+                val unreadablePart = if (scan.unreadableDirs > 0) " unreadableDirs=${scan.unreadableDirs}" else ""
+                "dirs=${scan.dirsScanned} files=${scan.filesSeen} candidates=${scan.candidatesFound} zeroByte=${scan.zeroByteSkipped}$unreadablePart capped=${scan.capped} $newestInfo"
+            } catch (se: SecurityException) {
+                "ERROR SecurityException (folder access expired)"
+            } catch (e: Exception) {
+                "ERROR ${e::class.java.simpleName}"
+            }
+        }
+        val lastSyncText = if (lastSyncMs > 0L) {
+            Instant.ofEpochMilli(lastSyncMs).atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.US))
+        } else {
+            "never"
+        }
+        return buildString {
+            appendLine("PennyWise Sync Diagnostics")
+            appendLine("----------------------------------------")
+            appendLine("Folder configured: ${uriRaw != null} ($label)")
+            appendLine("SAF persisted read grant: $hasPersistedRead")
+            appendLine("Folder scan (depth <= $MAX_SCAN_DEPTH): $scanLine")
+            appendLine("baseline_done: $baselineDone")
+            appendLine("import_past_entries: $importPast")
+            appendLine("seen_ids: $seenCount • ignored_ids: $ignoredCount")
+            appendLine("expected_currency: $expectedCurrency • petrol_price: ${appSettings.petrolPricePerLiter}")
+            appendLine("POST_NOTIFICATIONS granted: ${canPostNotifications()}")
+            appendLine("Last sync: $lastSyncText")
+            appendLine("Last file: ${lastFile.ifBlank { "none" }} (scanned=$lastScanned matched=$lastMatched added=$lastAdded)")
+            appendLine("Last signature cached: ${!lastSig.isNullOrBlank()}")
+            append("Last status: $lastStatus")
+        }
+    }
+
+    private fun runSingleFileImport(fileUri: Uri, generation: Int): PennyWiseSyncOutcome {
+        updateStatus(isSyncing = true, message = "Reading selected backup file...")
+        val meta = querySingleFileMeta(fileUri)
+        val displayName = meta.first
+        val sizeBytes = meta.second
+        DebugLogRepository.sync("PennyWise", "Manual file pull started: $displayName (${if (sizeBytes >= 0) "${sizeBytes}B" else "size=?"})")
+        if (sizeBytes > PennyWiseBackupParser.MAX_BACKUP_BYTES) {
+            return failWith("Selected backup exceeds 32 MB safety limit.", generation, fileName = displayName)
+        }
+        val appSettings = AppSettings.getInstance(context)
+        val expectedCurrency = if (appSettings.currentCurrencySymbol == "₹") "INR" else null
+        val importPast = prefs.getBoolean(KEY_IMPORT_PAST, false)
+
+        val parseResult = try {
+            val rawStream = context.contentResolver.openInputStream(fileUri)
+                ?: return failWith("Could not open selected backup file.", generation, fileName = displayName)
+            BufferedInputStream(BoundedInputStream(rawStream, PennyWiseBackupParser.MAX_BACKUP_BYTES), 16 * 1024).use { stream ->
+                val isCsv = PennyWiseBackupParser.detectIsCsvFormat(displayName, context.contentResolver.getType(fileUri), stream)
+                DebugLogRepository.sync("PennyWise", "Detected format: ${if (isCsv) "CSV" else "JSON"} ($displayName)")
+                InputStreamReader(stream, StandardCharsets.UTF_8).use { reader ->
+                    if (isCsv) {
+                        PennyWiseBackupParser.parseCsvBackup(
+                            reader = reader,
+                            zoneId = ZoneId.systemDefault(),
+                            expectedCurrency = expectedCurrency
+                        )
+                    } else {
+                        PennyWiseBackupParser.parseJsonBackup(
+                            reader = reader,
+                            zoneId = ZoneId.systemDefault(),
+                            expectedCurrency = expectedCurrency
+                        )
+                    }
+                }
+            }
+        } catch (_: SecurityException) {
+            return failWith("Permission denied reading selected file.", generation, fileName = displayName)
+        } catch (e: Exception) {
+            return failWith("Failed reading selected backup (${e::class.java.simpleName}).", generation, fileName = displayName)
+        }
+
+        if (configGeneration.get() != generation) {
+            DebugLogRepository.sync("PennyWise", "Manual file pull aborted (settings changed during read)")
+            return PennyWiseSyncOutcome.Failed("Settings changed during pull — tap Pull File again.")
+        }
+
+        return when (parseResult) {
+            is PennyWiseParseResult.Encrypted -> {
+                saveResult(
+                    signature = null,
+                    statusMessage = parseResult.reason,
+                    generation = generation,
+                    fileName = displayName,
+                    scannedCount = 0,
+                    matchedCount = 0,
+                    addedCount = 0
+                )
+                DebugLogRepository.error("PennyWise", "Encrypted file rejected: $displayName")
+                PennyWiseSyncOutcome.Failed(parseResult.reason)
+            }
+            is PennyWiseParseResult.Invalid -> {
+                saveResult(
+                    signature = null,
+                    statusMessage = parseResult.reason,
+                    generation = generation,
+                    fileName = displayName,
+                    scannedCount = 0,
+                    matchedCount = 0,
+                    addedCount = 0
+                )
+                DebugLogRepository.error("PennyWise", "Invalid file ($displayName): ${parseResult.reason}")
+                PennyWiseSyncOutcome.Failed(parseResult.reason)
+            }
+            is PennyWiseParseResult.Success -> {
+                val applied = applySyncSuccess(
+                    parseResult = parseResult,
+                    signature = null, // Do not overwrite folder auto-sync signature on manual single-file pulls
+                    importPast = importPast,
+                    appSettings = appSettings,
+                    generation = generation,
+                    fileName = displayName,
+                    sourceLabel = "manual file"
+                )
+                if (applied === PennyWiseSyncOutcome.SkippedBusy) {
+                    DebugLogRepository.sync("PennyWise", "Manual file pull aborted (settings changed before commit)")
+                    PennyWiseSyncOutcome.Failed("Settings changed during pull — tap Pull File again.")
+                } else {
+                    applied
+                }
+            }
+        }
+    }
+
+    private fun querySingleFileMeta(uri: Uri): Pair<String, Long> {
+        var name = uri.lastPathSegment?.substringAfterLast('/')?.ifBlank { "backup" } ?: "backup"
+        var size = -1L
+        try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                        name = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: name
+                    }
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        size = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return name to size
+    }
+
+    private fun syncInternal(force: Boolean): PennyWiseSyncOutcome {
+        return runExclusiveWithPendingResync(
+            mutex = syncMutex,
+            pendingForceResync = pendingForceResync,
+            queueOnBusy = force,
+            primaryControlsReturn = false,
+            onBusy = {
+                DebugLogRepository.sync("PennyWise", "Folder sync skipped (sync already running, queued=$force)")
+            },
+            onRunPrimary = { runSingleSync(force = force, generation = configGeneration.get()) },
+            onDrainForceResync = { runSingleSync(force = true, generation = configGeneration.get()) },
+            onFinishUnlock = {
+                if (_syncState.value.isSyncing) {
+                    updateStatus(isSyncing = false, message = _syncState.value.statusMessage)
+                }
+            }
+        )
     }
 
     private fun runSingleSync(force: Boolean, generation: Int): PennyWiseSyncOutcome {
         val uriRaw = prefs.getString(KEY_FOLDER_URI, null)?.takeIf { it.isNotBlank() }
             ?: return PennyWiseSyncOutcome.SkippedUnconfigured
+        val autoFailRateKey = if (force) null else "pw_auto_fail"
 
-        updateStatus(isSyncing = true, message = _syncState.value.statusMessage)
+        if (force) {
+            updateStatus(isSyncing = true, message = _syncState.value.statusMessage)
+        }
+        val folderLabel = prefs.getString(KEY_FOLDER_LABEL, null) ?: "folder"
+        if (force) {
+            DebugLogRepository.sync("PennyWise", "Sync start (force=true, folder=$folderLabel)")
+        } else {
+            DebugLogRepository.logRateLimited("pw_auto_start", 60_000L, DebugCategory.SYNC, "PennyWise", "Sync start (force=false, folder=$folderLabel)")
+        }
         val treeUri = try {
             Uri.parse(uriRaw)
         } catch (_: Exception) {
-            return failWith("Saved backup folder URI is invalid — pick it again.", generation)
+            return failWith("Saved backup folder URI is invalid — pick it again.", generation, rateLimitKey = autoFailRateKey)
         }
 
-        val latestFile = try {
-            findLatestBackupFile(treeUri)
+        val scan = try {
+            scanBackupFolder(treeUri)
         } catch (_: SecurityException) {
-            return failWith("Folder access expired — tap Pick Folder to re-grant access.", generation)
-        } catch (_: Exception) {
-            return failWith("Unable to read backup folder.", generation)
-        } ?: return failWith("No .pennywisebackup or .csv file found in folder.", generation)
+            return failWith("Folder access expired — tap Pick Folder to re-grant access.", generation, rateLimitKey = autoFailRateKey)
+        } catch (e: Exception) {
+            return failWith("Unable to read backup folder (${e::class.java.simpleName}).", generation, rateLimitKey = autoFailRateKey)
+        }
+        val scanSummary = "Folder scan: dirs=${scan.dirsScanned} files=${scan.filesSeen} candidates=${scan.candidatesFound} zeroByte=${scan.zeroByteSkipped} unreadable=${scan.unreadableDirs} capped=${scan.capped}"
+        if (force) {
+            DebugLogRepository.sync("PennyWise", scanSummary)
+        } else {
+            DebugLogRepository.logRateLimited("pw_auto_scan", 60_000L, DebugCategory.SYNC, "PennyWise", scanSummary)
+        }
+        val latestFile = scan.latest ?: run {
+            val extra = buildList {
+                if (scan.capped) add("scan limit reached")
+                if (scan.unreadableDirs > 0) add("${scan.unreadableDirs} unreadable subfolder${if (scan.unreadableDirs == 1) "" else "s"}")
+            }.joinToString(", ")
+            val suffix = if (extra.isNotEmpty()) "; $extra" else ""
+            return failWith(
+                "No .pennywisebackup or .csv file found in folder (scanned ${scan.dirsScanned} dirs / ${scan.filesSeen} files$suffix).",
+                generation,
+                rateLimitKey = autoFailRateKey
+            )
+        }
 
         if (latestFile.sizeBytes > PennyWiseBackupParser.MAX_BACKUP_BYTES) {
-            return failWith("Latest backup exceeds 32 MB safety limit.", generation)
+            return failWith("Latest backup exceeds 32 MB safety limit.", generation, fileName = latestFile.displayName, rateLimitKey = autoFailRateKey)
         }
 
         val appSettings = AppSettings.getInstance(context)
@@ -224,14 +708,24 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         val signature = "${latestFile.documentId}:${latestFile.lastModified}:${latestFile.sizeBytes}:$importPast:${expectedCurrency ?: "ALL"}"
         val lastSignature = prefs.getString(KEY_LAST_SIGNATURE, null)
         if (!force && hasTrustworthyMetadata && signature == lastSignature) {
-            updateStatus(isSyncing = false, message = _syncState.value.statusMessage)
+            DebugLogRepository.logRateLimited(
+                "pw_unchanged",
+                60_000L,
+                DebugCategory.SYNC,
+                "PennyWise",
+                "Skipped unchanged (${latestFile.displayName}, ${latestFile.sizeBytes}B)"
+            )
             return PennyWiseSyncOutcome.SkippedUnchanged
         }
+        if (!force) {
+            updateStatus(isSyncing = true, message = _syncState.value.statusMessage)
+        }
+        DebugLogRepository.sync("PennyWise", "Parsing ${latestFile.displayName} (${latestFile.sizeBytes}B, csv=${latestFile.isCsv}, cur=${expectedCurrency ?: "ALL"})")
 
         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, latestFile.documentId)
         val parseResult = try {
             val inputStream = context.contentResolver.openInputStream(docUri)
-                ?: return failWith("Could not open backup file.", generation)
+                ?: return failWith("Could not open backup file.", generation, fileName = latestFile.displayName, rateLimitKey = autoFailRateKey)
             BoundedInputStream(inputStream, PennyWiseBackupParser.MAX_BACKUP_BYTES).use { stream ->
                 InputStreamReader(stream, StandardCharsets.UTF_8).use { reader ->
                     if (latestFile.isCsv) {
@@ -250,12 +744,13 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
                 }
             }
         } catch (_: SecurityException) {
-            return failWith("Folder access expired — tap Pick Folder to re-grant access.", generation)
-        } catch (_: Exception) {
-            return failWith("Failed reading latest backup file.", generation)
+            return failWith("Folder access expired — tap Pick Folder to re-grant access.", generation, fileName = latestFile.displayName, rateLimitKey = autoFailRateKey)
+        } catch (e: Exception) {
+            return failWith("Failed reading latest backup file (${e::class.java.simpleName}).", generation, fileName = latestFile.displayName, rateLimitKey = autoFailRateKey)
         }
 
         if (configGeneration.get() != generation) {
+            DebugLogRepository.sync("PennyWise", "Folder sync aborted (settings changed during read)")
             return PennyWiseSyncOutcome.SkippedBusy
         }
 
@@ -264,12 +759,26 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
                 saveResult(
                     signature = if (hasTrustworthyMetadata) signature else null,
                     statusMessage = parseResult.reason,
-                    generation = generation
+                    generation = generation,
+                    fileName = latestFile.displayName,
+                    scannedCount = 0,
+                    matchedCount = 0,
+                    addedCount = 0
                 )
+                DebugLogRepository.error("PennyWise", "Encrypted backup skipped: ${latestFile.displayName}")
                 PennyWiseSyncOutcome.Failed(parseResult.reason)
             }
             is PennyWiseParseResult.Invalid -> {
-                saveResult(signature = null, statusMessage = parseResult.reason, generation = generation)
+                saveResult(
+                    signature = null,
+                    statusMessage = parseResult.reason,
+                    generation = generation,
+                    fileName = latestFile.displayName,
+                    scannedCount = 0,
+                    matchedCount = 0,
+                    addedCount = 0
+                )
+                DebugLogRepository.error("PennyWise", "Invalid backup (${latestFile.displayName}): ${parseResult.reason}")
                 PennyWiseSyncOutcome.Failed(parseResult.reason)
             }
             is PennyWiseParseResult.Success -> {
@@ -278,7 +787,9 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
                     signature = if (hasTrustworthyMetadata) signature else null,
                     importPast = importPast,
                     appSettings = appSettings,
-                    generation = generation
+                    generation = generation,
+                    fileName = latestFile.displayName,
+                    sourceLabel = if (force) "manual folder" else "auto folder"
                 )
             }
         }
@@ -289,7 +800,9 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         signature: String?,
         importPast: Boolean,
         appSettings: AppSettings,
-        generation: Int
+        generation: Int,
+        fileName: String = "",
+        sourceLabel: String = "folder"
     ): PennyWiseSyncOutcome {
         val fuelLogManager = FuelLogManager.getInstance(context)
         val maintenanceManager = MaintenanceManager.getInstance(context)
@@ -300,6 +813,9 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         val currentOdo = maintenanceManager.status.value.totalOdometerKm
         var addedCount = 0
         val preExistingIds: Set<String>
+        val skippedSeen: Int
+        val skippedIgnored: Int
+        val skippedExisting: Int
 
         // Snapshot + filter + persist seen_ids under one lock; importFuelEntries acquires only stateLock after reading latest ignoredIds
         synchronized(this) {
@@ -310,6 +826,15 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
             val seenIds = HashSet(prefs.getStringSet(KEY_SEEN_IDS, emptySet()) ?: emptySet())
             val ignoredIds = HashSet(prefs.getStringSet(KEY_IGNORED_IDS, emptySet()) ?: emptySet())
             preExistingIds = fuelLogManager.entries.value.mapTo(HashSet()) { it.id }
+
+            val uniqueMatches = parseResult.matches.distinctBy { it.stableId }
+            skippedIgnored = uniqueMatches.count { it.stableId in ignoredIds }
+            skippedExisting = uniqueMatches.count { it.stableId !in ignoredIds && it.stableId in preExistingIds }
+            skippedSeen = if (!importPast && hadBaseline) {
+                uniqueMatches.count { it.stableId !in ignoredIds && it.stableId !in preExistingIds && it.stableId in seenIds }
+            } else {
+                0
+            }
 
             plan = PennyWiseBackupParser.planSync(
                 matches = parseResult.matches,
@@ -358,7 +883,19 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
                 "Up to date (${parseResult.matches.size} matched)"
             }
         }
-        saveResult(signature = signature, statusMessage = statusMessage, generation = generation)
+        saveResult(
+            signature = signature,
+            statusMessage = statusMessage,
+            generation = generation,
+            fileName = fileName,
+            scannedCount = parseResult.totalTransactionsScanned,
+            matchedCount = parseResult.matches.size,
+            addedCount = addedCount
+        )
+        DebugLogRepository.sync(
+            "PennyWise",
+            "$sourceLabel +$addedCount (scanned=${parseResult.totalTransactionsScanned}, matched=${parseResult.matches.size}, base=${plan.baselinedCount}, seen=$skippedSeen, ign=$skippedIgnored, exist=$skippedExisting)"
+        )
         Log.i(
             TAG,
             "Synced: +$addedCount, baselined=${plan.baselinedCount}, scanned=${parseResult.totalTransactionsScanned}"
@@ -383,9 +920,18 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         }
 
         return if (!hadBaseline && !importPast) {
-            PennyWiseSyncOutcome.Baselined(plan.baselinedCount, parseResult.totalTransactionsScanned)
+            PennyWiseSyncOutcome.Baselined(plan.baselinedCount, parseResult.totalTransactionsScanned, fileName)
         } else {
-            PennyWiseSyncOutcome.Imported(addedCount, plan.baselinedCount, parseResult.totalTransactionsScanned)
+            PennyWiseSyncOutcome.Imported(
+                count = addedCount,
+                baselined = plan.baselinedCount,
+                scanned = parseResult.totalTransactionsScanned,
+                matched = parseResult.matches.size,
+                skippedSeen = skippedSeen,
+                skippedIgnored = skippedIgnored,
+                skippedExisting = skippedExisting,
+                fileName = fileName
+            )
         }
     }
 
@@ -517,19 +1063,7 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         nm.notify(NOTIF_ID_SUMMARY, notif)
     }
 
-    private data class BackupFileCandidate(
-        val documentId: String,
-        val displayName: String,
-        val lastModified: Long,
-        val sizeBytes: Long,
-        val isCsv: Boolean
-    )
-
-    private fun findLatestBackupFile(treeUri: Uri): BackupFileCandidate? {
-        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(
-            treeUri,
-            DocumentsContract.getTreeDocumentId(treeUri)
-        )
+    private fun scanBackupFolder(treeUri: Uri): FolderScanResult {
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -537,50 +1071,37 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
             DocumentsContract.Document.COLUMN_SIZE,
             DocumentsContract.Document.COLUMN_MIME_TYPE
         )
-        var newest: BackupFileCandidate? = null
+        val rootId = DocumentsContract.getTreeDocumentId(treeUri)
+        return scanDirectoryTree(rootId = rootId) { dirId ->
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, dirId)
+            val entries = ArrayList<FolderEntry>()
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                if (idIdx < 0 || nameIdx < 0) return@use
 
-        context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-            val idIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-            val nameIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-            val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-            val sizeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
-            val mimeIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
-            if (idIdx < 0 || nameIdx < 0) return null
-
-            while (cursor.moveToNext()) {
-                val mime = if (mimeIdx >= 0 && !cursor.isNull(mimeIdx)) cursor.getString(mimeIdx) else ""
-                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) continue
-
-                val docId = cursor.getString(idIdx) ?: continue
-                val name = cursor.getString(nameIdx) ?: continue
-                val lowerName = name.lowercase(Locale.US)
-                val isBackup = lowerName.endsWith(".pennywisebackup")
-                val isCsv = !isBackup && lowerName.endsWith(".csv")
-                if (!isBackup && !isCsv) continue
-
-                val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else -1L
-                // Skip confirmed 0-byte files so an in-progress empty file does not mask the previous valid backup
-                if (size == 0L) continue
-
-                val lastMod = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
-                val candidate = BackupFileCandidate(docId, name, lastMod, size, isCsv)
-                if (newest == null || isNewer(candidate, newest!!)) {
-                    newest = candidate
+                while (cursor.moveToNext()) {
+                    val docId = cursor.getString(idIdx) ?: continue
+                    val name = cursor.getString(nameIdx) ?: continue
+                    val mime = if (mimeIdx >= 0 && !cursor.isNull(mimeIdx)) cursor.getString(mimeIdx) else ""
+                    val size = if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) cursor.getLong(sizeIdx) else -1L
+                    val lastMod = if (modIdx >= 0 && !cursor.isNull(modIdx)) cursor.getLong(modIdx) else 0L
+                    entries.add(
+                        FolderEntry(
+                            documentId = docId,
+                            displayName = name,
+                            lastModified = lastMod,
+                            sizeBytes = size,
+                            isDirectory = mime == DocumentsContract.Document.MIME_TYPE_DIR
+                        )
+                    )
                 }
             }
+            entries
         }
-        return newest
-    }
-
-    private fun isNewer(candidate: BackupFileCandidate, current: BackupFileCandidate): Boolean {
-        if (candidate.lastModified != current.lastModified) {
-            return candidate.lastModified > current.lastModified
-        }
-        // On equal timestamp, prefer native .pennywisebackup over .csv
-        if (candidate.isCsv != current.isCsv) {
-            return !candidate.isCsv
-        }
-        return candidate.displayName.lowercase(Locale.US) > current.displayName.lowercase(Locale.US)
     }
 
     private fun deriveFolderLabel(treeUri: Uri): String {
@@ -603,12 +1124,38 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         }
     }
 
-    private fun failWith(message: String, generation: Int): PennyWiseSyncOutcome.Failed {
-        saveResult(signature = null, statusMessage = message, generation = generation)
+    private fun failWith(
+        message: String,
+        generation: Int,
+        fileName: String = "",
+        rateLimitKey: String? = null
+    ): PennyWiseSyncOutcome.Failed {
+        if (rateLimitKey != null) {
+            DebugLogRepository.logRateLimited(rateLimitKey, 60_000L, DebugCategory.ERROR, "PennyWise", message)
+        } else {
+            DebugLogRepository.error("PennyWise", message)
+        }
+        saveResult(
+            signature = null,
+            statusMessage = message,
+            generation = generation,
+            fileName = fileName,
+            scannedCount = 0,
+            matchedCount = 0,
+            addedCount = 0
+        )
         return PennyWiseSyncOutcome.Failed(message)
     }
 
-    private fun saveResult(signature: String?, statusMessage: String, generation: Int) {
+    private fun saveResult(
+        signature: String?,
+        statusMessage: String,
+        generation: Int,
+        fileName: String? = null,
+        scannedCount: Int? = null,
+        matchedCount: Int? = null,
+        addedCount: Int? = null
+    ) {
         if (configGeneration.get() != generation) return
         val now = System.currentTimeMillis()
         synchronized(this) {
@@ -619,6 +1166,10 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
             if (signature != null) {
                 editor.putString(KEY_LAST_SIGNATURE, signature)
             }
+            if (fileName != null) editor.putString(KEY_LAST_FILE_NAME, fileName)
+            if (scannedCount != null) editor.putInt(KEY_LAST_SCANNED, scannedCount)
+            if (matchedCount != null) editor.putInt(KEY_LAST_MATCHED, matchedCount)
+            if (addedCount != null) editor.putInt(KEY_LAST_ADDED, addedCount)
             editor.apply()
         }
         _syncState.value = loadState(isSyncing = false)
@@ -645,7 +1196,11 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
             importPastEntries = importPast,
             isSyncing = isSyncing,
             lastSyncMs = lastSyncMs,
-            statusMessage = status
+            statusMessage = status,
+            lastFileName = prefs.getString(KEY_LAST_FILE_NAME, null).orEmpty(),
+            lastScannedCount = prefs.getInt(KEY_LAST_SCANNED, 0),
+            lastMatchedCount = prefs.getInt(KEY_LAST_MATCHED, 0),
+            lastAddedCount = prefs.getInt(KEY_LAST_ADDED, 0)
         )
     }
 }
