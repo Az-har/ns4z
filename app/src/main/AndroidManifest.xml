@@ -206,10 +206,11 @@
             </intent-filter>
         </service>
 
-        <!-- Keep-Alive Bluetooth & TFT Wi-Fi Mirroring Service -->
+        <!-- Keep-Alive Bluetooth & TFT Wi-Fi Mirroring Service (closes when app task is swiped away) -->
         <service
             android:name=".service.BikeBleForegroundService"
             android:exported="false"
+            android:stopWithTask="true"
             android:foregroundServiceType="connectedDevice|location|mediaProjection" />
 
         <!-- FileProvider for viewing uploaded digital glovebox documents (RC/Insurance/PUC) -->

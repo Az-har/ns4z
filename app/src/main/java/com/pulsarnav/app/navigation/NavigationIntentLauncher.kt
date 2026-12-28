@@ -72,7 +72,9 @@ object NavigationIntentLauncher {
         val settings = AppSettings.getInstance(context)
         val needsNewTask = context !is Activity
 
-        if (!BikeBleForegroundService.isRunning()) {
+        if (com.pulsarnav.app.ble.BajajBleManager.getInstance(context).isLinkReady &&
+            !BikeBleForegroundService.isRunning()
+        ) {
             try {
                 BikeBleForegroundService.start(context)
             } catch (e: Exception) {

@@ -330,8 +330,9 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
             detail = parsedStep.streetName
         )
 
-        // Ensure background persistent service is running while navigating without spamming startForegroundService
-        if (!BikeBleForegroundService.isRunning()) {
+        val bleManager = BajajBleManager.getInstance(applicationContext)
+        // Only run the persistent foreground service while actively connected to the bike cluster
+        if (bleManager.isLinkReady && !BikeBleForegroundService.isRunning()) {
             val nowMs = android.os.SystemClock.elapsedRealtime()
             if (lastFgsStartAttemptMs == 0L || nowMs - lastFgsStartAttemptMs >= 30_000L) {
                 lastFgsStartAttemptMs = nowMs
@@ -339,7 +340,6 @@ class GoogleMapsNotificationListener : NotificationListenerService() {
             }
         }
 
-        val bleManager = BajajBleManager.getInstance(applicationContext)
         bleManager.updateNavigationStep(parsedStep)
     }
 

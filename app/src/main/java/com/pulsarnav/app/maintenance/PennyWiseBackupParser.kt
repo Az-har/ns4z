@@ -14,6 +14,11 @@ import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.round
 import kotlin.math.roundToLong
 
 data class PennyWiseFuelTransaction(
@@ -42,6 +47,12 @@ data class PennyWiseSyncPlan(
     val updatedSeenIds: Set<String>,
     val nextHasCompletedBaseline: Boolean,
     val baselinedCount: Int
+)
+
+data class InferredFuelFill(
+    val liters: Double,
+    val pricePerLiter: Double,
+    val snappedToIncrement: Boolean
 )
 
 /**
@@ -452,12 +463,66 @@ object PennyWiseBackupParser {
         return type.trim().uppercase(Locale.US) in SPEND_TYPES
     }
 
-    fun computeLiters(amount: Double, petrolPricePerLiter: Double): Double {
-        if (!amount.isFinite() || amount <= 0.0) return 0.0
-        if (!petrolPricePerLiter.isFinite() || petrolPricePerLiter <= 0.0) return 0.0
+    private const val LOCAL_PRICE_MIN_FACTOR = 0.97
+    private const val LOCAL_PRICE_MAX_FACTOR = 1.08
+
+    /**
+     * Infers delivered liters and effective pump price from a transaction amount and local base price.
+     * Whole-rupee amounts divide directly by [petrolPricePerLiter].
+     * Fractional/decimal amounts (typical of fixed-liter fills like 1.0L, 1.5L, 5.0L) snap to the
+     * nearest 0.5L step >= 1.0L whose implied unit price sits near local pricing ([-3%, +8%]),
+     * extrapolating elevated local pump prices instead of under- or over-estimating liters.
+     */
+    fun inferLitersAndPrice(amount: Double, petrolPricePerLiter: Double): InferredFuelFill {
+        if (!amount.isFinite() || amount <= 0.0) return InferredFuelFill(0.0, 0.0, false)
+        if (!petrolPricePerLiter.isFinite() || petrolPricePerLiter <= 0.0) return InferredFuelFill(0.0, 0.0, false)
         val raw = amount / petrolPricePerLiter
-        if (!raw.isFinite() || raw <= 0.0) return 0.0
-        return (raw * 1000.0).roundToLong() / 1000.0
+        if (!raw.isFinite() || raw <= 0.0) return InferredFuelFill(0.0, 0.0, false)
+
+        val hasDecimalAmount = abs(amount - round(amount)) >= 0.005
+        if (hasDecimalAmount) {
+            val minPrice = petrolPricePerLiter * LOCAL_PRICE_MIN_FACTOR
+            val maxPrice = petrolPricePerLiter * LOCAL_PRICE_MAX_FACTOR
+            val minHalf = max(2, floor(raw * 2.0).toInt() - 1)
+            val maxHalf = ceil(raw * 2.0).toInt() + 1
+
+            var bestHalf = -1
+            var bestPrice = 0.0
+            var bestDiff = Double.POSITIVE_INFINITY
+            for (half in minHalf..maxHalf) {
+                val q = half * 0.5
+                val implied = amount / q
+                if (implied in minPrice..maxPrice) {
+                    val diff = abs(implied - petrolPricePerLiter)
+                    val isWhole = (half % 2) == 0
+                    val bestIsWhole = bestHalf > 0 && (bestHalf % 2) == 0
+                    if (diff < bestDiff - 1e-6 || (abs(diff - bestDiff) <= 1e-6 && isWhole && !bestIsWhole)) {
+                        bestDiff = diff
+                        bestHalf = half
+                        bestPrice = implied
+                    }
+                }
+            }
+            if (bestHalf >= 2) {
+                val roundedPrice = (bestPrice * 100.0).roundToLong() / 100.0
+                return InferredFuelFill(
+                    liters = bestHalf * 0.5,
+                    pricePerLiter = roundedPrice,
+                    snappedToIncrement = true
+                )
+            }
+        }
+
+        val roundedLiters = (raw * 1000.0).roundToLong() / 1000.0
+        return InferredFuelFill(
+            liters = roundedLiters,
+            pricePerLiter = petrolPricePerLiter,
+            snappedToIncrement = false
+        )
+    }
+
+    fun computeLiters(amount: Double, petrolPricePerLiter: Double): Double {
+        return inferLitersAndPrice(amount, petrolPricePerLiter).liters
     }
 
     fun planSync(

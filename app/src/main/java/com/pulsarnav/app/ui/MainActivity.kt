@@ -536,6 +536,12 @@ class MainActivity : AppCompatActivity() {
                 if (currentActiveTabId != R.id.nav_home) {
                     binding.bottomNav.selectedItemId = R.id.nav_home
                 } else {
+                    if (::bleManager.isInitialized) {
+                        TftWifiMirrorManager.getInstance(this@MainActivity).stopMirroring()
+                        com.pulsarnav.app.service.GoogleTurnByTurnService.clearSessionState()
+                        bleManager.disconnect()
+                    }
+                    BikeBleForegroundService.stop(this@MainActivity)
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
                 }
@@ -2064,7 +2070,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun proceedWithGoogleMapsLaunch() {
-        BikeBleForegroundService.start(this)
+        if (bleManager.isLinkReady) {
+            BikeBleForegroundService.start(this)
+        }
         if (appSettings.preferredNavApp == AppSettings.NAV_APP_WAZE) {
             try {
                 val launchIntent = packageManager.getLaunchIntentForPackage("com.waze")?.apply {

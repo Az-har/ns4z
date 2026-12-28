@@ -1,5 +1,6 @@
 package com.pulsarnav.app.maintenance
 
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 enum class FuelPromptType {
@@ -188,6 +189,22 @@ object FuelEconomyCalculator {
     fun litersFromCost(totalCost: Double, pricePerLiter: Double): Double {
         if (totalCost <= 0.0 || pricePerLiter <= 0.0) return 0.0
         return totalCost / pricePerLiter
+    }
+
+    /**
+     * Prevents double counting across manual entries and PennyWise imports, or across
+     * fallback IDs (e.g. JSON id vs CSV hash) for the same pump transaction.
+     */
+    fun isLikelyDuplicateFuelEntry(candidate: FuelEntry, existing: FuelEntry): Boolean {
+        if (candidate.id == existing.id) return true
+        val costDiff = abs(candidate.totalCostInr - existing.totalCostInr)
+        val timeDiff = abs(candidate.timestampMs - existing.timestampMs)
+        val bothPennyWise = candidate.id.startsWith("pw_") && existing.id.startsWith("pw_")
+        return if (bothPennyWise) {
+            costDiff <= 0.01 && timeDiff <= 5L * 60L * 1000L
+        } else {
+            costDiff <= 1.0 && timeDiff <= 18L * 60L * 60L * 1000L
+        }
     }
 
     fun costFromLiters(liters: Double, pricePerLiter: Double): Double {

@@ -350,4 +350,43 @@ class PennyWiseBackupParserTest {
         )
         assertEquals(1, dedupPlan.toImport.size)
     }
+
+    @Test
+    fun inferLitersAndPrice_snapsDecimalAmountsToHalfOrFullLitersNearLocalPrice() {
+        // Whole rupee amount divides directly (no snapping)
+        val whole = PennyWiseBackupParser.inferLitersAndPrice(500.0, 100.88)
+        assertFalse(whole.snappedToIncrement)
+        assertEquals(4.956, whole.liters, 0.001)
+        assertEquals(100.88, whole.pricePerLiter, 0.001)
+
+        // Decimal at exact base price -> 5.0 L
+        val exactFull = PennyWiseBackupParser.inferLitersAndPrice(504.40, 100.88)
+        assertTrue(exactFull.snappedToIncrement)
+        assertEquals(5.0, exactFull.liters, 0.001)
+        assertEquals(100.88, exactFull.pricePerLiter, 0.01)
+
+        // Decimal with elevated local pump price -> 5.0 L @ ₹102.10/L
+        val elevatedFull = PennyWiseBackupParser.inferLitersAndPrice(510.50, 100.88)
+        assertTrue(elevatedFull.snappedToIncrement)
+        assertEquals(5.0, elevatedFull.liters, 0.001)
+        assertEquals(102.10, elevatedFull.pricePerLiter, 0.01)
+
+        // Half-liter fill (1.5 L) with elevated local price -> 1.5 L @ ₹101.57/L
+        val halfElevated = PennyWiseBackupParser.inferLitersAndPrice(152.35, 100.88)
+        assertTrue(halfElevated.snappedToIncrement)
+        assertEquals(1.5, halfElevated.liters, 0.001)
+        assertEquals(101.57, halfElevated.pricePerLiter, 0.01)
+
+        // Asymmetric band prefers elevated 5.0 L (@ ₹106.10, +5.2%) over discounted 5.5 L (@ ₹96.45, -4.4%)
+        val higherMarkup = PennyWiseBackupParser.inferLitersAndPrice(530.50, 100.88)
+        assertTrue(higherMarkup.snappedToIncrement)
+        assertEquals(5.0, higherMarkup.liters, 0.001)
+        assertEquals(106.10, higherMarkup.pricePerLiter, 0.01)
+
+        // Sub-1L decimal falls back cleanly without snapping to 1.0 L
+        val subOne = PennyWiseBackupParser.inferLitersAndPrice(50.44, 100.88)
+        assertFalse(subOne.snappedToIncrement)
+        assertEquals(0.5, subOne.liters, 0.001)
+        assertEquals(100.88, subOne.pricePerLiter, 0.01)
+    }
 }

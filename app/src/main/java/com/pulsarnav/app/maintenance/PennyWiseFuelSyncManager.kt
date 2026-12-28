@@ -816,6 +816,8 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         val skippedSeen: Int
         val skippedIgnored: Int
         val skippedExisting: Int
+        val skippedDuplicateCount: Int
+        val importedPairs: List<Pair<PennyWiseFuelTransaction, FuelEntry>>
 
         // Snapshot + filter + persist seen_ids under one lock; importFuelEntries acquires only stateLock after reading latest ignoredIds
         synchronized(this) {
@@ -825,7 +827,8 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
             hadBaseline = prefs.getBoolean(KEY_BASELINE_DONE, false)
             val seenIds = HashSet(prefs.getStringSet(KEY_SEEN_IDS, emptySet()) ?: emptySet())
             val ignoredIds = HashSet(prefs.getStringSet(KEY_IGNORED_IDS, emptySet()) ?: emptySet())
-            preExistingIds = fuelLogManager.entries.value.mapTo(HashSet()) { it.id }
+            val existingEntriesSnapshot = fuelLogManager.entries.value
+            preExistingIds = existingEntriesSnapshot.mapTo(HashSet()) { it.id }
 
             val uniqueMatches = parseResult.matches.distinctBy { it.stableId }
             skippedIgnored = uniqueMatches.count { it.stableId in ignoredIds }
@@ -845,23 +848,36 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
                 importPastEntries = importPast
             )
 
+            var semanticDuplicates = 0
+            val acceptedEntries = ArrayList<Pair<PennyWiseFuelTransaction, FuelEntry>>(plan.toImport.size)
             if (plan.toImport.isNotEmpty()) {
-                val newFuelEntries = plan.toImport.map { tx ->
-                    val liters = PennyWiseBackupParser.computeLiters(tx.amount, petrolPrice)
-                    FuelEntry(
+                val comparisonPool = existingEntriesSnapshot.toMutableList()
+                for (tx in plan.toImport) {
+                    val inferred = PennyWiseBackupParser.inferLitersAndPrice(tx.amount, petrolPrice)
+                    val entry = FuelEntry(
                         id = tx.stableId,
                         timestampMs = tx.timestampMs,
                         odometerKm = currentOdo,
-                        liters = liters,
+                        liters = inferred.liters,
                         totalCostInr = tx.amount,
                         calculatedKmpl = null,
                         isFullTank = false,
-                        pricePerLiter = petrolPrice,
+                        pricePerLiter = inferred.pricePerLiter,
                         fillType = FuelFillType.PARTIAL
                     )
+                    if (comparisonPool.any { FuelEconomyCalculator.isLikelyDuplicateFuelEntry(entry, it) }) {
+                        semanticDuplicates++
+                    } else {
+                        comparisonPool.add(entry)
+                        acceptedEntries.add(tx to entry)
+                    }
                 }
-                addedCount = fuelLogManager.importFuelEntries(newFuelEntries)
+                if (acceptedEntries.isNotEmpty()) {
+                    addedCount = fuelLogManager.importFuelEntries(acceptedEntries.map { it.second })
+                }
             }
+            skippedDuplicateCount = semanticDuplicates
+            importedPairs = acceptedEntries
 
             prefs.edit()
                 .putBoolean(KEY_BASELINE_DONE, plan.nextHasCompletedBaseline)
@@ -873,11 +889,14 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
             !hadBaseline && !importPast -> {
                 "Baseline ready (${plan.baselinedCount} past fuel tx skipped)"
             }
-            addedCount > 0 && importPast && plan.toImport.size > 1 -> {
+            addedCount > 0 && importPast && importedPairs.size > 1 -> {
                 "Imported $addedCount past fuel entries — adjust ODO"
             }
             addedCount > 0 -> {
                 "Added $addedCount new fuel ${if (addedCount == 1) "entry" else "entries"}"
+            }
+            skippedDuplicateCount > 0 -> {
+                "Up to date ($skippedDuplicateCount duplicate skipped)"
             }
             else -> {
                 "Up to date (${parseResult.matches.size} matched)"
@@ -894,24 +913,23 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
         )
         DebugLogRepository.sync(
             "PennyWise",
-            "$sourceLabel +$addedCount (scanned=${parseResult.totalTransactionsScanned}, matched=${parseResult.matches.size}, base=${plan.baselinedCount}, seen=$skippedSeen, ign=$skippedIgnored, exist=$skippedExisting)"
+            "$sourceLabel +$addedCount (scanned=${parseResult.totalTransactionsScanned}, matched=${parseResult.matches.size}, base=${plan.baselinedCount}, seen=$skippedSeen, ign=$skippedIgnored, exist=$skippedExisting, dup=$skippedDuplicateCount)"
         )
         Log.i(
             TAG,
-            "Synced: +$addedCount, baselined=${plan.baselinedCount}, scanned=${parseResult.totalTransactionsScanned}"
+            "Synced: +$addedCount, dup=$skippedDuplicateCount, baselined=${plan.baselinedCount}, scanned=${parseResult.totalTransactionsScanned}"
         )
 
         if (addedCount > 0) {
-            val isBulkHistorical = importPast && plan.toImport.size > 1
+            val isBulkHistorical = importPast && importedPairs.size > 1
             if (isBulkHistorical) {
                 postSummaryNotification(addedCount)
             } else {
-                val createdSet = plan.toImport.filter { it.stableId !in preExistingIds }.take(addedCount)
+                val createdSet = importedPairs.filter { it.first.stableId !in preExistingIds }.take(addedCount)
                 val toNotify = createdSet.take(MAX_INDIVIDUAL_NOTIFS_PER_SYNC)
                 val currSymbol = appSettings.currentCurrencySymbol
-                for (tx in toNotify) {
-                    val liters = PennyWiseBackupParser.computeLiters(tx.amount, petrolPrice)
-                    postFuelMatchNotification(tx, liters, currSymbol)
+                for ((tx, entry) in toNotify) {
+                    postFuelMatchNotification(tx, entry.liters, currSymbol)
                 }
                 if (createdSet.size > MAX_INDIVIDUAL_NOTIFS_PER_SYNC) {
                     postSummaryNotification(createdSet.size - MAX_INDIVIDUAL_NOTIFS_PER_SYNC, more = true)
@@ -929,7 +947,7 @@ class PennyWiseFuelSyncManager private constructor(private val context: Context)
                 matched = parseResult.matches.size,
                 skippedSeen = skippedSeen,
                 skippedIgnored = skippedIgnored,
-                skippedExisting = skippedExisting,
+                skippedExisting = skippedExisting + skippedDuplicateCount,
                 fileName = fileName
             )
         }

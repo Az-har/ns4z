@@ -42,6 +42,28 @@ class FuelEconomyCalculatorTest {
     }
 
     @Test
+    fun isLikelyDuplicateFuelEntry_preventsManualAndCrossExportDoubleCounting() {
+        val t0 = 1_700_000_000_000L
+        val manual = FuelEntry(id = "uuid-manual-1", timestampMs = t0, odometerKm = 1200.0, liters = 5.0, totalCostInr = 500.0, calculatedKmpl = null, isFullTank = false)
+        val pwSameDay = FuelEntry(id = "pw_101", timestampMs = t0 + 3L * 3600_000L, odometerKm = 1200.0, liters = 4.95, totalCostInr = 500.5, calculatedKmpl = null, isFullTank = false)
+        val pwNextDay = FuelEntry(id = "pw_102", timestampMs = t0 + 26L * 3600_000L, odometerKm = 1400.0, liters = 5.0, totalCostInr = 500.0, calculatedKmpl = null, isFullTank = false)
+
+        // Manual + PennyWise on same fill (within 18h, <= ₹1) -> duplicate
+        assertTrue(FuelEconomyCalculator.isLikelyDuplicateFuelEntry(pwSameDay, manual))
+        // Different day -> NOT duplicate
+        assertFalse(FuelEconomyCalculator.isLikelyDuplicateFuelEntry(pwNextDay, manual))
+
+        // Two PennyWise records with different fallback IDs (e.g. JSON id vs CSV hash) at same minute & exact amount -> duplicate
+        val pwJson = FuelEntry(id = "pw_55", timestampMs = t0, odometerKm = 1200.0, liters = 5.0, totalCostInr = 504.40, calculatedKmpl = null, isFullTank = false)
+        val pwCsvHash = FuelEntry(id = "pw_c_abcd1234", timestampMs = t0 + 60_000L, odometerKm = 1200.0, liters = 5.0, totalCostInr = 504.40, calculatedKmpl = null, isFullTank = false)
+        val pwTourStop2 = FuelEntry(id = "pw_56", timestampMs = t0 + 4L * 3600_000L, odometerKm = 1400.0, liters = 5.0, totalCostInr = 504.40, calculatedKmpl = null, isFullTank = false)
+
+        assertTrue(FuelEconomyCalculator.isLikelyDuplicateFuelEntry(pwCsvHash, pwJson))
+        // Two genuine separate PennyWise fills hours apart with distinct DB IDs -> kept!
+        assertFalse(FuelEconomyCalculator.isLikelyDuplicateFuelEntry(pwTourStop2, pwJson))
+    }
+
+    @Test
     fun computeSyncedOdometer_preventsBackdatedRegressionAndAllowsTopTypoFix() {
         assertEquals(2500.0, FuelEconomyCalculator.computeSyncedOdometerAfterAdd(2500.0, 1800.0), 0.001)
         assertEquals(2620.0, FuelEconomyCalculator.computeSyncedOdometerAfterAdd(2500.0, 2620.0), 0.001)

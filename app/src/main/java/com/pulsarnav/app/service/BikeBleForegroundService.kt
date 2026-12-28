@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.pulsarnav.app.ble.BajajBleManager
@@ -677,11 +678,39 @@ class BikeBleForegroundService : Service {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        Log.i(TAG, "App task removed — shutting down BLE, TFT mirror, and persistent notification")
+        isRunning = false
+        isWifiMirrorActive = false
+        isMediaProjectionActive = false
+        isNavLocationActive = false
+        try {
+            GoogleTurnByTurnService.clearSessionState()
+        } catch (_: Exception) {}
+        try {
+            TftWifiMirrorManager.getInstance(this).stopMirroring()
+        } catch (_: Exception) {}
+        try {
+            BajajBleManager.getInstance(this).disconnect()
+        } catch (_: Exception) {}
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {}
+        try {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        } catch (_: Exception) {}
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         isRunning = false
         isWifiMirrorActive = false
         isMediaProjectionActive = false
         isNavLocationActive = false
+        try {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        } catch (_: Exception) {}
         if (isScreenLockReceiverRegistered) {
             try {
                 unregisterReceiver(screenLockReceiver)

@@ -240,10 +240,11 @@ class FuelLogManager private constructor(private val context: Context) {
             val current = _entries.value.toMutableList()
             val existingIds = current.mapTo(HashSet()) { it.id }
             for (item in importedList) {
-                if (existingIds.add(item.id)) {
-                    current.add(item)
-                    addedCount++
-                }
+                if (item.id in existingIds) continue
+                if (current.any { FuelEconomyCalculator.isLikelyDuplicateFuelEntry(item, it) }) continue
+                existingIds.add(item.id)
+                current.add(item)
+                addedCount++
             }
             if (addedCount <= 0) return 0
             FuelEconomyCalculator.recalculateChainedStats(current).also { updated ->
